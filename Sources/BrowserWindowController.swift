@@ -51,7 +51,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var started = false
 
-    private static let topStripHeight: CGFloat = 44
+    private static let topStripHeight: CGFloat = 56
     private static let dockStripHeight: CGFloat = 96
 
     override init() {
@@ -122,6 +122,29 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window.standardWindowButton(button)?.isHidden = hidden
         }
+        if !hidden { repositionTrafficLights() }
+    }
+
+    /// AppKit places the traffic lights for a standard titlebar; ours is a
+    /// floating capsule (18pt side margin, 8pt top margin, 40pt tall), so
+    /// centre the lights on it. AppKit resets their position on resize —
+    /// windowDidResize reapplies.
+    private func repositionTrafficLights() {
+        guard let close = window.standardWindowButton(.closeButton),
+              let frameView = close.superview else { return }
+        let capsuleCenterFromTop: CGFloat = 8 + 20
+        let leftInset: CGFloat = 18 + 14
+        let closeX = close.frame.origin.x
+        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = window.standardWindowButton(type) else { continue }
+            let dx = button.frame.origin.x - closeX
+            let y = frameView.bounds.height - capsuleCenterFromTop - button.frame.height / 2
+            button.setFrameOrigin(NSPoint(x: leftInset + dx, y: y))
+        }
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        repositionTrafficLights()
     }
 
     private func buildLayout() {

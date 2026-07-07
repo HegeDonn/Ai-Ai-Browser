@@ -265,14 +265,25 @@ struct TopBarView: View {
     @ObservedObject var chrome: ChromeModel
 
     var body: some View {
-        VStack {
-            if let tab = tabs.currentTab {
-                TitleLabel(tab: tab)
-                    .padding(.top, 8)
+        VStack(spacing: 0) {
+            // Floating Liquid Glass capsule, styled to match the dock —
+            // the whole strip is draggable (DraggableHostingView beneath).
+            ZStack {
+                Color.clear
+                if let tab = tabs.currentTab {
+                    TitleLabel(tab: tab)
+                }
             }
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .aiaiGlass(Capsule(), tint: 0.45)
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
             Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The hidden titlebar still reports a top safe-area inset, which
+        // would push the bar ~28px down — reach the true top edge instead.
+        .ignoresSafeArea(edges: .top)
         .offset(y: chrome.chromeVisible ? 0 : -70)
         .animation(.easeOut(duration: 0.25), value: chrome.chromeVisible)
         .allowsHitTesting(false) // dragging is handled by DraggableHostingView
@@ -289,9 +300,7 @@ struct TitleLabel: View {
                 .font(.system(size: 12))
                 .foregroundColor(.white.opacity(0.9))
                 .lineLimit(1)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5)
-                .aiaiGlass(Capsule())
+                .padding(.horizontal, 80) // keep clear of the traffic lights
         }
     }
 }
