@@ -67,4 +67,32 @@ enum AddressCompleter {
             .sorted { $0.count < $1.count }
             .first
     }
+
+    /// Is this exactly one of the user's saved hosts?
+    static func isKnownRoot(_ text: String) -> Bool {
+        let t = text.lowercased()
+        if RememberedSites.all.contains(where: { $0.lowercased() == t }) { return true }
+        return Bookmarks.all.contains { bookmark in
+            guard var host = URL(string: bookmark.url)?.host else { return false }
+            if host.hasPrefix("www.") { host.removeFirst(4) }
+            return host.lowercased() == t
+        }
+    }
+
+    /// Deeper bookmarked destinations under a root — the suggestion pills.
+    static func paths(forRoot root: String) -> [String] {
+        let r = root.lowercased()
+        var seen = Set<String>()
+        var paths: [String] = []
+        for bookmark in Bookmarks.all {
+            guard let url = URL(string: bookmark.url), var host = url.host?.lowercased() else { continue }
+            if host.hasPrefix("www.") { host.removeFirst(4) }
+            guard host == r else { continue }
+            var path = url.path
+            if path.isEmpty || path == "/" { continue }
+            if let query = url.query, !query.isEmpty { path += "?" + query }
+            if seen.insert(path).inserted { paths.append(path) }
+        }
+        return Array(paths.prefix(4))
+    }
 }

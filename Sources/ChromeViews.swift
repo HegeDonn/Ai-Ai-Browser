@@ -13,6 +13,14 @@ private enum Palette {
     static let accent = Color(red: 0.55, green: 0.42, blue: 1.0)
 }
 
+extension View {
+    /// The house surface: macOS Liquid Glass, tinted dark so the white
+    /// chrome text stays readable over any page.
+    func aiaiGlass<S: Shape>(_ shape: S, tint: Double = 0.5) -> some View {
+        glassEffect(.regular.tint(Color.black.opacity(tint)), in: shape)
+    }
+}
+
 // MARK: - Floating dock (bottom pill bar)
 
 /// The aye-aye mascot PNG, shared by the dock badge and the AI panel.
@@ -35,6 +43,12 @@ struct DockView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// Width of the address text at the field's font, plus caret room.
+    private func textWidth(_ text: String) -> CGFloat {
+        let size = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)])
+        return size.width + 14
+    }
+
     private func dockBar(for tab: BrowserTab) -> some View {
         HStack(spacing: 8) {
             if chrome.aiMode {
@@ -43,12 +57,34 @@ struct DockView: View {
                 NavButtons(tab: tab, chrome: chrome)
             }
 
-            URLBarField(tab: tab, chrome: chrome)
-                .frame(height: 20)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Capsule().fill(Palette.inset))
-                .layoutPriority(1)
+            HStack(spacing: 6) {
+                // ONE field whose width changes — putting it inside the
+                // if/else would give it two SwiftUI identities, and the
+                // field would be torn down (losing focus and clearing the
+                // pills) the moment the pills appear.
+                URLBarField(tab: tab, chrome: chrome)
+                    .frame(width: chrome.pathSuggestions.isEmpty
+                                ? nil
+                                : textWidth(chrome.suggestionRoot ?? ""),
+                           height: 20)
+                if !chrome.pathSuggestions.isEmpty, let root = chrome.suggestionRoot {
+                    ForEach(Array(chrome.pathSuggestions.enumerated()), id: \.offset) { index, path in
+                        SuggestionPill(path: path,
+                                       color: pillColors[index % pillColors.count],
+                                       selected: chrome.suggestionSelection == index) {
+                            chrome.suggestionRoot = nil
+                            chrome.pathSuggestions = []
+                            chrome.suggestionSelection = nil
+                            chrome.actions.navigate(root + path)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(Palette.inset))
+            .layoutPriority(1)
 
             TabPillRow(tabs: tabs, chrome: chrome)
 
@@ -56,11 +92,9 @@ struct DockView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 52)
-        .background(
-            Capsule().fill(Palette.dock)
-                .shadow(color: Palette.accent.opacity(chrome.aiMode ? (glowPulse ? 0.9 : 0.35) : 0),
-                        radius: glowPulse ? 18 : 9)
-        )
+        .aiaiGlass(Capsule(), tint: 0.45)
+        .shadow(color: Palette.accent.opacity(chrome.aiMode ? (glowPulse ? 0.9 : 0.35) : 0),
+                radius: glowPulse ? 18 : 9)
         .overlay(
             Capsule().stroke(Palette.accent.opacity(chrome.aiMode ? (glowPulse ? 0.9 : 0.5) : 0),
                              lineWidth: 1.5)
@@ -121,6 +155,34 @@ struct NavButtons: View {
                 chrome.actions.goForward()
             }
         }
+    }
+}
+
+/// Dr. Mario colourway for the path pills — red, yellow, blue, green.
+let pillColors: [Color] = [
+    Color(red: 1.00, green: 0.45, blue: 0.42),
+    Color(red: 1.00, green: 0.84, blue: 0.30),
+    Color(red: 0.38, green: 0.62, blue: 1.00),
+    Color(red: 0.45, green: 0.82, blue: 0.50),
+]
+
+/// A bookmarked deeper path shown right after the address text ("/news").
+struct SuggestionPill: View {
+    let path: String
+    let color: Color
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Text(path.count > 20 ? String(path.prefix(19)) + "…" : path)
+            .font(.system(size: 11, design: .monospaced))
+            .lineLimit(1)
+            .foregroundColor(selected ? .black.opacity(0.8) : color)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(selected ? color : color.opacity(0.16)))
+            .contentShape(Capsule())
+            .onTapGesture(perform: action)
     }
 }
 
@@ -229,7 +291,7 @@ struct TitleLabel: View {
                 .lineLimit(1)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 5)
-                .background(Capsule().fill(Palette.dock))
+                .aiaiGlass(Capsule())
         }
     }
 }
@@ -253,7 +315,7 @@ struct OverlayView: View {
                         .foregroundColor(.white.opacity(0.9))
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(Capsule().fill(Color.black.opacity(0.75)))
+                        .aiaiGlass(Capsule(), tint: 0.55)
                         .padding(.bottom, 90)
                         .transition(.opacity)
                 }
@@ -341,7 +403,7 @@ struct BookmarksPanelView: View {
                 .padding(.vertical, 12)
         }
         .frame(width: 480)
-        .background(RoundedRectangle(cornerRadius: 20).fill(Color.black.opacity(0.85)))
+        .aiaiGlass(RoundedRectangle(cornerRadius: 20), tint: 0.65)
         .onAppear { items = Bookmarks.all }
     }
 
@@ -494,7 +556,7 @@ struct SettingsPanelView: View {
                 .padding(.vertical, 12)
         }
         .frame(width: 500, height: 560)
-        .background(RoundedRectangle(cornerRadius: 20).fill(Color.black.opacity(0.85)))
+        .aiaiGlass(RoundedRectangle(cornerRadius: 20), tint: 0.65)
         .onAppear { sites = RememberedSites.all }
     }
 
@@ -743,7 +805,7 @@ struct AIPanel: View {
         }
         .padding(18)
         .frame(width: 560)
-        .background(RoundedRectangle(cornerRadius: 18).fill(Color.black.opacity(0.82)))
+        .aiaiGlass(RoundedRectangle(cornerRadius: 18), tint: 0.6)
         .transition(.opacity)
     }
 }
@@ -812,6 +874,6 @@ struct HelpOverlayView: View {
             Spacer().frame(height: 20)
         }
         .frame(width: 420)
-        .background(RoundedRectangle(cornerRadius: 20).fill(Color.black.opacity(0.78)))
+        .aiaiGlass(RoundedRectangle(cornerRadius: 20), tint: 0.6)
     }
 }

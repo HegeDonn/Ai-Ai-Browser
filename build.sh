@@ -38,7 +38,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc \
     -O \
     -swift-version 5 \
-    -target "$ARCH-apple-macos14.0" \
+    -target "$ARCH-apple-macos26.0" \
     Sources/*.swift \
     -o "$APP/Contents/MacOS/$APP_NAME"
 

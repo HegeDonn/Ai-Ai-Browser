@@ -30,6 +30,13 @@ struct URLBarField: NSViewRepresentable {
             cell.wraps = false
         }
         field.delegate = context.coordinator
+        // Focusing programmatically fills the field with the full URL, which
+        // doesn't fire textDidChange — reset suggestion state explicitly so
+        // stale pills can't linger over the new text.
+        field.onFocus = { [weak field] in
+            guard let field else { return }
+            context.coordinator.fieldDidFocus(field)
+        }
         return field
     }
 
@@ -95,32 +102,65 @@ struct URLBarField: NSViewRepresentable {
             // Typing "/ai" in normal mode summons the AI.
             if !chrome.aiMode, text == "/ai" {
                 field.stringValue = ""
+                clearSuggestions()
                 chrome.actions.enterAI()
                 return
             }
 
             // Inline autocomplete — while typing forward, never on delete.
-            guard !chrome.aiMode,
-                  !text.isEmpty,
-                  text.count > typedText.count,
-                  let editor = field.currentEditor(),
-                  editor.selectedRange.length == 0,
-                  editor.selectedRange.location == text.count
-            else { return }
-
-            // Commands complete like domains do: "/b" → "/bookmark".
-            let completion: String?
-            if text.hasPrefix("/") {
-                completion = Self.commands.first { $0.hasPrefix(text) && $0 != text }
-            } else {
-                completion = AddressCompleter.candidate(for: text)
+            if !chrome.aiMode,
+               !text.isEmpty,
+               text.count > typedText.count,
+               let editor = field.currentEditor(),
+               editor.selectedRange.length == 0,
+               editor.selectedRange.location == text.count {
+                // Commands complete like domains do: "/b" → "/bookmark".
+                let completion: String?
+                if text.hasPrefix("/") {
+                    completion = Self.commands.first { $0.hasPrefix(text) && $0 != text }
+                } else {
+                    completion = AddressCompleter.candidate(for: text)
+                }
+                if let completion {
+                    field.stringValue = completion
+                    // Select the appended part so the next keystroke replaces it.
+                    editor.selectedRange = NSRange(location: text.count,
+                                                   length: completion.count - text.count)
+                }
             }
-            guard let completion else { return }
 
-            field.stringValue = completion
-            // Select the appended part so the next keystroke replaces it.
-            editor.selectedRange = NSRange(location: text.count,
-                                           length: completion.count - text.count)
+            updateSuggestions(for: field)
+        }
+
+        /// Path pills: shown when the (possibly just-completed) text is a
+        /// saved root that has deeper bookmarked destinations.
+        private func updateSuggestions(for field: NSTextField) {
+            chrome.suggestionSelection = nil
+            let current = field.stringValue
+            guard !chrome.aiMode, !chrome.findMode,
+                  !current.isEmpty, !current.hasPrefix("/"),
+                  AddressCompleter.isKnownRoot(current)
+            else {
+                chrome.suggestionRoot = nil
+                chrome.pathSuggestions = []
+                return
+            }
+            chrome.suggestionRoot = current
+            chrome.pathSuggestions = AddressCompleter.paths(forRoot: current)
+        }
+
+        private func clearSuggestions() {
+            chrome.suggestionRoot = nil
+            chrome.pathSuggestions = []
+            chrome.suggestionSelection = nil
+        }
+
+        /// Focus reset: no stale pills, and the first keystroke (which
+        /// replaces the select-all) counts as forward typing so completion
+        /// fires immediately.
+        func fieldDidFocus(_ field: NSTextField) {
+            clearSuggestions()
+            typedText = ""
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -132,6 +172,13 @@ struct URLBarField: NSViewRepresentable {
                     field.stringValue = ""
                 } else if chrome.findMode {
                     chrome.actions.findNext(field.stringValue)
+                } else if let selection = chrome.suggestionSelection,
+                          selection < chrome.pathSuggestions.count,
+                          let root = chrome.suggestionRoot {
+                    // Enter with a pill highlighted → go to root + path.
+                    let target = root + chrome.pathSuggestions[selection]
+                    clearSuggestions()
+                    chrome.actions.navigate(target)
                 } else if field.stringValue.trimmingCharacters(in: .whitespaces) == "/ai" {
                     // "/ai" reached via completion or cycling + Enter.
                     field.stringValue = ""
@@ -139,6 +186,33 @@ struct URLBarField: NSViewRepresentable {
                 } else {
                     chrome.actions.navigate(field.stringValue)
                 }
+                return true
+            }
+
+            // → / ← select the path suggestion pills. One → is enough: if
+            // the inline completion's remainder is still selected, accept it
+            // and highlight the first pill in the same stroke. Mid-text
+            // cursor movement stays untouched.
+            if commandSelector == #selector(NSResponder.moveRight(_:)),
+               !chrome.findMode, !chrome.aiMode,
+               !chrome.pathSuggestions.isEmpty,
+               let editor = field.currentEditor() {
+                let range = editor.selectedRange
+                let end = field.stringValue.count
+                let caretAtEnd = range.length == 0 && range.location == end
+                let selectionToEnd = range.length > 0 && range.location + range.length == end
+                if caretAtEnd || selectionToEnd {
+                    if selectionToEnd {
+                        editor.selectedRange = NSRange(location: end, length: 0)
+                    }
+                    let count = chrome.pathSuggestions.count
+                    chrome.suggestionSelection = ((chrome.suggestionSelection ?? -1) + 1) % count
+                    return true
+                }
+            }
+            if commandSelector == #selector(NSResponder.moveLeft(_:)),
+               let selection = chrome.suggestionSelection {
+                chrome.suggestionSelection = selection > 0 ? selection - 1 : nil
                 return true
             }
 
@@ -184,6 +258,7 @@ struct URLBarField: NSViewRepresentable {
 
         func controlTextDidEndEditing(_ notification: Notification) {
             guard let field = notification.object as? SmartTextField else { return }
+            clearSuggestions()
             if !chrome.findMode {
                 field.stringValue = domainOnly(field.fullURL)
             }
@@ -194,10 +269,12 @@ struct URLBarField: NSViewRepresentable {
 /// NSTextField that swaps domain ↔ full URL on focus and selects all.
 final class SmartTextField: NSTextField {
     var fullURL = ""
+    var onFocus: (() -> Void)?
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
         if ok {
+            onFocus?()
             if fullURL.isEmpty || fullURL == "about:blank" {
                 stringValue = ""
             } else {

@@ -19,6 +19,13 @@ final class ChromeModel: ObservableObject {
     @Published var aiAnswer: String?
     @Published var aiBusy = false
 
+    // Path suggestion pills: when the typed/completed text is a known root
+    // ("yle.fi"), deeper bookmarked paths ("/news") appear as pills beside
+    // the field — mouse-clickable, or → / ← to select and Enter to go.
+    @Published var suggestionRoot: String?
+    @Published var pathSuggestions: [String] = []
+    @Published var suggestionSelection: Int?
+
     /// Actions wired up by BrowserWindowController so SwiftUI views can
     /// drive the browser without holding a reference to the controller.
     struct Actions {
