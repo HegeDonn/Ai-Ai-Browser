@@ -81,7 +81,18 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
 
         // Esc closes the help/settings overlays even when the page has focus.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.keyCode == 53 else { return event }
+            guard let self else { return event }
+
+            // Cmd+B is reserved: web pages must never steal the browser's
+            // core gesture (Instagram, rich-text editors bind it too). The
+            // monitor consumes it before WebKit can offer it to the page.
+            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "b" {
+                self.toggleChromeAction(nil)
+                return nil
+            }
+
+            guard event.keyCode == 53 else { return event }
             if self.chrome.helpVisible {
                 self.chrome.helpVisible = false
                 return nil
