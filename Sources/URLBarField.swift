@@ -64,7 +64,7 @@ struct URLBarField: NSViewRepresentable {
 
         // Don't stomp the text while the user is editing.
         if field.currentEditor() == nil {
-            field.stringValue = modal ? "" : domainOnly(tab.urlString)
+            field.stringValue = modal ? "" : displayURL(tab.urlString)
         }
 
         // Focus requests from Cmd+L / Cmd+T / Cmd+F.
@@ -260,7 +260,7 @@ struct URLBarField: NSViewRepresentable {
             guard let field = notification.object as? SmartTextField else { return }
             clearSuggestions()
             if !chrome.findMode {
-                field.stringValue = domainOnly(field.fullURL)
+                field.stringValue = displayURL(field.fullURL)
             }
         }
     }

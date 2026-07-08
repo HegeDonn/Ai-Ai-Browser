@@ -65,3 +65,17 @@ func domainOnly(_ urlString: String) -> String {
     guard let host = URL(string: urlString)?.host else { return urlString }
     return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
 }
+
+/// "https://www.yle.fi/saa" → "yle.fi/saa" — the whole address minus the
+/// scheme/www noise. Shown when the bar is unfocused, so what the user sees
+/// matches what the path pills suggest.
+func displayURL(_ urlString: String) -> String {
+    if urlString.isEmpty || urlString == "about:blank" { return "" }
+    var display = urlString
+    for prefix in ["https://", "http://"] where display.hasPrefix(prefix) {
+        display.removeFirst(prefix.count)
+    }
+    if display.hasPrefix("www.") { display.removeFirst(4) }
+    if display.hasSuffix("/") { display.removeLast() }
+    return display
+}
