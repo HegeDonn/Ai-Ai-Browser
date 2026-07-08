@@ -176,7 +176,7 @@ struct URLBarField: NSViewRepresentable {
                           selection < chrome.pathSuggestions.count,
                           let root = chrome.suggestionRoot {
                     // Enter with a pill highlighted → go to root + path.
-                    let target = root + chrome.pathSuggestions[selection]
+                    let target = root + chrome.pathSuggestions[selection].path
                     clearSuggestions()
                     chrome.actions.navigate(target)
                 } else if field.stringValue.trimmingCharacters(in: .whitespaces) == "/ai" {

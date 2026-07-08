@@ -68,14 +68,14 @@ struct DockView: View {
                                 : textWidth(chrome.suggestionRoot ?? ""),
                            height: 20)
                 if !chrome.pathSuggestions.isEmpty, let root = chrome.suggestionRoot {
-                    ForEach(Array(chrome.pathSuggestions.enumerated()), id: \.offset) { index, path in
-                        SuggestionPill(path: path,
+                    ForEach(Array(chrome.pathSuggestions.enumerated()), id: \.element.path) { index, suggestion in
+                        SuggestionPill(label: suggestion.name,
                                        color: pillColors[index % pillColors.count],
                                        selected: chrome.suggestionSelection == index) {
                             chrome.suggestionRoot = nil
                             chrome.pathSuggestions = []
                             chrome.suggestionSelection = nil
-                            chrome.actions.navigate(root + path)
+                            chrome.actions.navigate(root + suggestion.path)
                         }
                     }
                     Spacer(minLength: 0)
@@ -166,16 +166,17 @@ let pillColors: [Color] = [
     Color(red: 0.45, green: 0.82, blue: 0.50),
 ]
 
-/// A bookmarked deeper path shown right after the address text ("/news").
+/// A bookmarked destination shown right after the address text, labelled
+/// with the bookmark's name ("Sää") rather than its raw path.
 struct SuggestionPill: View {
-    let path: String
+    let label: String
     let color: Color
     let selected: Bool
     let action: () -> Void
 
     var body: some View {
-        Text(path.count > 20 ? String(path.prefix(19)) + "…" : path)
-            .font(.system(size: 11, design: .monospaced))
+        Text(label.count > 20 ? String(label.prefix(19)) + "…" : label)
+            .font(.system(size: 11, weight: .medium))
             .lineLimit(1)
             .foregroundColor(selected ? .black.opacity(0.8) : color)
             .padding(.horizontal, 9)

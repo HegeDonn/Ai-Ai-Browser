@@ -23,7 +23,7 @@ final class ChromeModel: ObservableObject {
     // ("yle.fi"), deeper bookmarked paths ("/news") appear as pills beside
     // the field — mouse-clickable, or → / ← to select and Enter to go.
     @Published var suggestionRoot: String?
-    @Published var pathSuggestions: [String] = []
+    @Published var pathSuggestions: [PathSuggestion] = []
     @Published var suggestionSelection: Int?
 
     /// Actions wired up by BrowserWindowController so SwiftUI views can

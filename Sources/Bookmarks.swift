@@ -80,10 +80,11 @@ enum AddressCompleter {
     }
 
     /// Deeper bookmarked destinations under a root — the suggestion pills.
-    static func paths(forRoot root: String) -> [String] {
+    /// Labelled with the bookmark's user-given name, not the raw path.
+    static func paths(forRoot root: String) -> [PathSuggestion] {
         let r = root.lowercased()
         var seen = Set<String>()
-        var paths: [String] = []
+        var suggestions: [PathSuggestion] = []
         for bookmark in Bookmarks.all {
             guard let url = URL(string: bookmark.url), var host = url.host?.lowercased() else { continue }
             if host.hasPrefix("www.") { host.removeFirst(4) }
@@ -91,8 +92,18 @@ enum AddressCompleter {
             var path = url.path
             if path.isEmpty || path == "/" { continue }
             if let query = url.query, !query.isEmpty { path += "?" + query }
-            if seen.insert(path).inserted { paths.append(path) }
+            if seen.insert(path).inserted {
+                let name = bookmark.name.trimmingCharacters(in: .whitespaces)
+                suggestions.append(PathSuggestion(name: name.isEmpty ? path : name, path: path))
+            }
         }
-        return Array(paths.prefix(4))
+        return Array(suggestions.prefix(4))
     }
+}
+
+/// One address-bar pill: the bookmark's name as the label, its path as the
+/// destination appended to the typed root.
+struct PathSuggestion: Equatable {
+    let name: String
+    let path: String
 }
