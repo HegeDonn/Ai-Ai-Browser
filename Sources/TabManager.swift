@@ -5,9 +5,12 @@ import Combine
 /// Owns the tab list and the current selection; persists the session.
 final class TabManager: NSObject, ObservableObject {
     @Published private(set) var tabs: [BrowserTab] = []
-    @Published var currentIndex = 0
+    @Published var currentIndex = 0 {
+        didSet { currentTab?.markActive() }
+    }
 
     weak var chrome: ChromeModel?
+    private var rotTimer: Timer?
 
     var currentTab: BrowserTab? {
         tabs.indices.contains(currentIndex) ? tabs[currentIndex] : nil
@@ -71,6 +74,37 @@ final class TabManager: NSObject, ObservableObject {
     func close(tab: BrowserTab) {
         if let index = tabs.firstIndex(where: { $0 === tab }) {
             close(index: index)
+        }
+    }
+
+    // MARK: - Rot & snapshots
+
+    func startRotTimer() {
+        rotTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            self?.closeRottedTabs()
+        }
+    }
+
+    /// Close tabs that have rotted — never the current tab (you're looking at
+    /// it), never immune tabs (remembered / paused / start page).
+    private func closeRottedTabs() {
+        let victims = tabs.enumerated().filter { index, tab in
+            index != currentIndex && (tab.rotRemaining ?? 1) <= 0
+        }.map { $0.element }
+        for tab in victims {
+            close(tab: tab)
+        }
+    }
+
+    /// Refresh preview snapshots while the /tabs panel is open. Remembered
+    /// sites refresh often (watch a chat go live); others occasionally.
+    func refreshPanelSnapshots() {
+        for tab in tabs {
+            let interval: TimeInterval = tab === currentTab ? 2
+                : (RememberedSites.isRemembered(URL(string: tab.urlString)?.host ?? "") ? 5 : 15)
+            if Date().timeIntervalSince(tab.lastSnapshotAt) >= interval {
+                tab.refreshSnapshot()
+            }
         }
     }
 

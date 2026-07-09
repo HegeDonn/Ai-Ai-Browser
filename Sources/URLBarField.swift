@@ -17,6 +17,14 @@ struct URLBarField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SmartTextField {
         let field = SmartTextField()
+        // Custom cell that selects the whole string when editing begins, so a
+        // click focuses-and-selects instead of dropping a caret.
+        let cell = SelectAllTextFieldCell(textCell: "")
+        cell.isEditable = true
+        cell.isSelectable = true
+        cell.isScrollable = true
+        cell.wraps = false
+        field.cell = cell
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
@@ -25,10 +33,6 @@ struct URLBarField: NSViewRepresentable {
         field.textColor = .white
         field.lineBreakMode = .byTruncatingTail
         field.usesSingleLineMode = true
-        if let cell = field.cell as? NSTextFieldCell {
-            cell.isScrollable = true
-            cell.wraps = false
-        }
         field.delegate = context.coordinator
         // Focusing programmatically fills the field with the full URL, which
         // doesn't fire textDidChange — reset suggestion state explicitly so
@@ -78,7 +82,8 @@ struct URLBarField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         /// All address-bar commands, alphabetical — the ↑/↓ cycle order.
-        static let commands = ["/ai", "/bookmark", "/forget", "/help", "/remember", "/settings"]
+        static let commands = ["/ai", "/bookmark", "/forget", "/help", "/pause",
+                               "/remember", "/resume", "/settings", "/tabs"]
 
         var chrome: ChromeModel
         var lastFocusToken = 0
@@ -266,26 +271,38 @@ struct URLBarField: NSViewRepresentable {
     }
 }
 
-/// NSTextField that swaps domain ↔ full URL on focus and selects all.
+/// NSTextField that swaps domain ↔ full URL on focus. The whole string is
+/// selected on focus via SelectAllTextFieldCell.
 final class SmartTextField: NSTextField {
     var fullURL = ""
     var onFocus: (() -> Void)?
 
     override func becomeFirstResponder() -> Bool {
+        // Set the full URL *before* editing begins, so the cell selects the
+        // full string (not the shortened domain).
+        if fullURL.isEmpty || fullURL == "about:blank" {
+            stringValue = ""
+        } else {
+            stringValue = fullURL
+        }
         let ok = super.becomeFirstResponder()
         if ok {
             onFocus?()
-            if fullURL.isEmpty || fullURL == "about:blank" {
-                stringValue = ""
-            } else {
-                stringValue = fullURL
-            }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let editor = self.currentEditor() else { return }
-                editor.selectAll(nil)
-                (editor as? NSTextView)?.insertionPointColor = .white
-            }
+            (currentEditor() as? NSTextView)?.insertionPointColor = .white
         }
         return ok
+    }
+}
+
+/// Selects the whole string when editing begins from a keyboard/programmatic
+/// focus (Cmd+B) — so you can type a new address immediately. A mouse click
+/// then repositions the caret where you clicked, which is the expected feel.
+final class SelectAllTextFieldCell: NSTextFieldCell {
+    override func select(withFrame rect: NSRect, in controlView: NSView,
+                         editor textObj: NSText, delegate: Any?,
+                         start selStart: Int, length selLength: Int) {
+        let full = (stringValue as NSString).length
+        super.select(withFrame: rect, in: controlView, editor: textObj,
+                     delegate: delegate, start: 0, length: full)
     }
 }

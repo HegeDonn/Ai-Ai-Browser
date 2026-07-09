@@ -15,8 +15,17 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published var canGoBack = false
     @Published var canGoForward = false
 
+    // Tab rot & preview (for the /tabs panel): unused tabs fade and close,
+    // unless remembered or /paused. Snapshots feed the preview filmstrip.
+    static let rotLifetime: TimeInterval = 20 * 60
+    @Published var snapshot: NSImage?
+    @Published var rotPaused = false
+    private(set) var lastActiveAt = Date()
+    private(set) var lastSnapshotAt = Date.distantPast
+
     weak var manager: TabManager?
     private var observations: [NSKeyValueObservation] = []
+    private let activityRelay = ActivityRelay()
 
     init(configuration: WKWebViewConfiguration, manager: TabManager) {
         self.webView = WKWebView(frame: .zero, configuration: configuration)
@@ -28,6 +37,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         webView.isInspectable = true
+
+        // Any real interaction on the page (move, click, scroll, key) resets
+        // the rot timer — so "rotting" means genuinely idle, not just old.
+        activityRelay.tab = self
+        let ucc = webView.configuration.userContentController
+        ucc.removeScriptMessageHandler(forName: "aiaiActivity")   // guard popups
+        ucc.add(activityRelay, name: "aiaiActivity")
+        ucc.addUserScript(WKUserScript(source: Self.activityScript,
+                                       injectionTime: .atDocumentStart,
+                                       forMainFrameOnly: false))
 
         observations = [
             webView.observe(\.title) { [weak self] wv, _ in
@@ -56,7 +75,77 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     }
 
     func load(_ url: URL) {
+        markActive()
         webView.load(URLRequest(url: url))
+    }
+
+    // MARK: - Rot
+
+    /// Reset the rot timer — called when the tab becomes current, navigates,
+    /// or the user interacts with the page (via ActivityRelay).
+    func markActive() {
+        lastActiveAt = Date()
+    }
+
+    /// Throttled to once per 5s so it costs nothing on a busy page.
+    private static let activityScript = """
+    (function(){
+      var last = 0;
+      function ping(){
+        var t = Date.now();
+        if (t - last > 5000) {
+          last = t;
+          try { window.webkit.messageHandlers.aiaiActivity.postMessage(1); } catch(e) {}
+        }
+      }
+      ['mousedown','keydown','scroll','wheel','touchstart','mousemove'].forEach(function(ev){
+        window.addEventListener(ev, ping, {passive:true, capture:true});
+      });
+    })();
+    """
+
+    private var host: String {
+        guard let h = URL(string: urlString)?.host else { return "" }
+        return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+    }
+
+    /// Immune tabs never rot: the start page, /paused tabs, remembered sites.
+    var isImmuneToRot: Bool {
+        isStartPage || rotPaused || RememberedSites.isRemembered(host)
+    }
+
+    /// Whether this tab shows a pizza-clock at all. Remembered sites and the
+    /// start page have no clock; /paused tabs keep theirs (frozen).
+    var showsRotClock: Bool {
+        !isStartPage && !RememberedSites.isRemembered(host)
+    }
+
+    /// Fraction of life remaining (1 = fresh, 0 = about to rot), ignoring the
+    /// pause state — the pie's fill.
+    var rotFraction: Double {
+        let remaining = Self.rotLifetime - Date().timeIntervalSince(lastActiveAt)
+        return min(1, max(0, remaining / Self.rotLifetime))
+    }
+
+    /// Seconds until this tab rots, or nil if immune (used for closing).
+    var rotRemaining: TimeInterval? {
+        if isImmuneToRot { return nil }
+        return max(0, Self.rotLifetime - Date().timeIntervalSince(lastActiveAt))
+    }
+
+    // MARK: - Snapshot
+
+    func refreshSnapshot() {
+        // Offscreen tabs have no frame; give them one so the snapshot renders.
+        if webView.frame.width < 1 {
+            webView.frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        }
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = 480          // downscaled; plenty for a thumbnail
+        lastSnapshotAt = Date()
+        webView.takeSnapshot(with: config) { [weak self] image, _ in
+            if let image { self?.snapshot = image }
+        }
     }
 
     func loadStartPage() {
@@ -74,6 +163,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         if !title.isEmpty { return title }
         let d = domainOnly(urlString)
         return d.isEmpty ? "New Tab" : d
+    }
+}
+
+/// Weakly relays page-activity messages back to the tab, so the message
+/// handler doesn't retain the tab.
+final class ActivityRelay: NSObject, WKScriptMessageHandler {
+    weak var tab: BrowserTab?
+    func userContentController(_ userContentController: WKUserContentController,
+                              didReceive message: WKScriptMessage) {
+        tab?.markActive()
     }
 }
 

@@ -46,6 +46,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private var dockStrip: NSHostingView<AnyView>!
     private var settingsHost: NSHostingView<AnyView>!
     private var bookmarksHost: NSHostingView<AnyView>!
+    private var tabsWindow: NSPanel?
     private var overlayContainer: PassThroughView!
     private var currentWebView: WKWebView?
     private var cancellables = Set<AnyCancellable>()
@@ -105,6 +106,10 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                 self.chrome.bookmarksVisible = false
                 return nil
             }
+            if self.chrome.tabsPanelVisible {
+                self.chrome.tabsPanelVisible = false
+                return nil
+            }
             return event
         }
     }
@@ -155,7 +160,17 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
         repositionTrafficLights()
+    }
+
+    // The tabs panel's own close button should sync the toggle state.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === tabsWindow {
+            chrome.tabsPanelVisible = false
+            return false   // hide via orderOut, don't destroy
+        }
+        return true
     }
 
     private func buildLayout() {
@@ -215,6 +230,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         bookmarksHost.autoresizingMask = [.width, .height]
         bookmarksHost.isHidden = true
         content.addSubview(bookmarksHost)
+
     }
 
     private func wireActions() {
@@ -253,9 +269,14 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visible in self?.bookmarksHost.isHidden = !visible }
             .store(in: &cancellables)
+        chrome.$tabsPanelVisible
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] visible in self?.setTabsWindow(visible: visible) }
+            .store(in: &cancellables)
         AppSettings.shared.onChange = { [weak self] in
             self?.tabManager.applyPreferences()
         }
+        tabManager.startRotTimer()
     }
 
     private func showCurrentTab() {
@@ -265,6 +286,11 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         }
         guard currentWebView !== tab.webView else { return }
 
+        // Snapshot the tab we're leaving while it's still rendered, so its
+        // preview card is up to date.
+        if let leaving = tabManager.tabs.first(where: { $0.webView === currentWebView }) {
+            leaving.refreshSnapshot()
+        }
         currentWebView?.removeFromSuperview()
         let webView = tab.webView
         webView.frame = webContainer.bounds
@@ -305,6 +331,63 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         setChrome(visible: !chrome.chromeVisible)
     }
 
+    // MARK: - Tabs window (/tabs) — a separate narrow vertical panel
+
+    private func setTabsWindow(visible: Bool) {
+        if visible {
+            let panel = tabsWindow ?? makeTabsWindow()
+            tabsWindow = panel
+            positionTabsWindow(panel)
+            tabManager.refreshPanelSnapshots()
+            panel.orderFront(nil)
+        } else {
+            tabsWindow?.orderOut(nil)
+        }
+    }
+
+    private func makeTabsWindow() -> NSPanel {
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 260, height: 640),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+            backing: .buffered, defer: false
+        )
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isMovableByWindowBackground = true
+        panel.backgroundColor = .clear
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        // Follow across Spaces / desktops, and float over fullscreen windows,
+        // so the slit is always where the browser is.
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+        panel.minSize = NSSize(width: 200, height: 300)
+        // The window's own controls do nothing useful here — the red close
+        // dot in the SwiftUI content replaces them.
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            panel.standardWindowButton(button)?.isHidden = true
+        }
+        let host = NSHostingView(rootView: AnyView(TabsWindowView(chrome: chrome, tabs: tabManager)))
+        host.frame = panel.contentView!.bounds
+        host.autoresizingMask = [.width, .height]
+        panel.contentView?.addSubview(host)
+        return panel
+    }
+
+    /// Park it just right of the main window (or left if that's offscreen).
+    private func positionTabsWindow(_ panel: NSPanel) {
+        let main = window.frame
+        let width: CGFloat = 260
+        let height = min(main.height - 40, 720)
+        var x = main.maxX + 12
+        if let screen = window.screen, x + width > screen.visibleFrame.maxX {
+            x = main.minX - width - 12
+        }
+        let y = main.maxY - height
+        panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+    }
+
     // MARK: - Navigation
 
     func navigate(_ text: String) {
@@ -335,6 +418,24 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             chrome.helpVisible = false
             chrome.settingsVisible = false
             chrome.bookmarksVisible = true
+            focusWebView()
+            return
+        }
+        if input == "/tabs" {
+            chrome.tabsPanelVisible.toggle()
+            focusWebView()
+            return
+        }
+        if input == "/pause" {
+            tab.rotPaused = true
+            chrome.showToast("This tab won't rot — it'll stay until you close it")
+            focusWebView()
+            return
+        }
+        if input == "/resume" {
+            tab.rotPaused = false
+            tab.markActive()
+            chrome.showToast("This tab will rot again if left unused")
             focusWebView()
             return
         }
@@ -533,6 +634,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
         tabManager.saveSession()
     }
 }

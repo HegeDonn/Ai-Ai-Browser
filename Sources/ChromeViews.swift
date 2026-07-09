@@ -86,7 +86,10 @@ struct DockView: View {
             .background(Capsule().fill(Palette.inset))
             .layoutPriority(1)
 
-            TabPillRow(tabs: tabs, chrome: chrome)
+            // Pills and the /tabs slit show the same thing — never both.
+            if !chrome.tabsPanelVisible {
+                TabPillRow(tabs: tabs, chrome: chrome)
+            }
 
             RoundButton(symbol: "plus") { chrome.actions.newTab() }
         }
@@ -219,7 +222,8 @@ struct TabPillRow: View {
                         tab: tab,
                         isActive: index == tabs.currentIndex,
                         select: { chrome.actions.selectTab(index) },
-                        close: { chrome.actions.closeTab(index) }
+                        close: { chrome.actions.closeTab(index) },
+                        pullOut: { chrome.tabsPanelVisible = true }
                     )
                 }
             }
@@ -234,6 +238,8 @@ struct TabPill: View {
     let isActive: Bool
     let select: () -> Void
     let close: () -> Void
+    let pullOut: () -> Void
+    @State private var drag: CGSize = .zero
 
     var body: some View {
         HStack(spacing: 6) {
@@ -255,7 +261,20 @@ struct TabPill: View {
         .frame(height: 30)
         .background(Capsule().fill(isActive ? Palette.pillActive : Palette.pill))
         .contentShape(Capsule())
+        // Follow the finger a little, then snap back.
+        .offset(drag)
         .onTapGesture(perform: select)
+        // Pull a pill out of the dock (Safari opens a window; we reveal the
+        // tabs slit — a gesture for people who avoid commands).
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 18)
+                .onChanged { drag = $0.translation }
+                .onEnded { value in
+                    let pulled = hypot(value.translation.width, value.translation.height) > 45
+                    withAnimation(.spring(response: 0.3)) { drag = .zero }
+                    if pulled { pullOut() }
+                }
+        )
     }
 }
 
@@ -849,6 +868,9 @@ struct HelpOverlayView: View {
         ("/remember", "Let this site keep you signed in"),
         ("/forget", "Wipe this site again"),
         ("/bookmark", "Your bookmarks"),
+        ("/tabs", "Preview & jump between tabs"),
+        ("/pause", "Stop this tab from rotting"),
+        ("/resume", "Let this tab rot again"),
         ("/settings", "What Ai-Ai remembers"),
         ("/help", "This help"),
         ("⌃ Tab", "Next tab"),

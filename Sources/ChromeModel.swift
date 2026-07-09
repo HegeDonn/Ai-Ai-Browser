@@ -8,6 +8,7 @@ final class ChromeModel: ObservableObject {
     @Published var helpVisible = false
     @Published var settingsVisible = false
     @Published var bookmarksVisible = false
+    @Published var tabsPanelVisible = false
     @Published var findMode = false
     @Published var toast: String?
     /// Bumped to request keyboard focus in the URL field.
