@@ -450,6 +450,25 @@ struct OverlayView: View {
             if chrome.helpVisible {
                 HelpOverlayView()
             }
+            if chrome.showLeaveHint {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 10) {
+                        if let mascot = mascotNSImage {
+                            Image(nsImage: mascot).resizable().scaledToFit()
+                                .frame(width: 34, height: 34)
+                        }
+                        Text("Hey, don't worry! You can get the bars back with ⌘B")
+                            .font(.system(size: 13))
+                            .foregroundColor(.white.opacity(0.95))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .aiaiGlass(Capsule(), tint: 0.6)
+                    .padding(.bottom, 26)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

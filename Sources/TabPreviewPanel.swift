@@ -79,7 +79,7 @@ struct TabsWindowView: View {
             .padding(.top, 9)
 
             CloseDot { chrome.tabsPanelVisible = false }
-                .padding(.leading, 12)
+                .padding(.leading, 20)
                 .padding(.top, 12)
         }
         .ignoresSafeArea()

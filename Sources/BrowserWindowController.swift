@@ -104,15 +104,24 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
 
         // In split view, clicking a pane focuses it (global chrome follows).
         NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, self.splitActive, event.window === self.window else { return event }
-            let point = self.webContainer.convert(event.locationInWindow, from: nil)
-            let side: Side = point.x < self.webContainer.bounds.midX ? .left : .right
-            if side != self.focusedSide {
-                self.focusedSide = side
-                let index = side == .left ? self.leftIndex : self.rightIndex
-                self.updateFocusGlow()
-                self.tabManager.currentIndex = index
+            guard let self else { return event }
+            if self.splitActive, event.window === self.window {
+                let point = self.webContainer.convert(event.locationInWindow, from: nil)
+                let side: Side = point.x < self.webContainer.bounds.midX ? .left : .right
+                if side != self.focusedSide {
+                    self.focusedSide = side
+                    let index = side == .left ? self.leftIndex : self.rightIndex
+                    self.updateFocusGlow()
+                    self.tabManager.currentIndex = index
+                }
             }
+            self.handlePageInteraction(event)
+            return event
+        }
+
+        // Scrolling the page (the classic "get out of my way") auto-hides.
+        NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            self?.handlePageInteraction(event)
             return event
         }
 
@@ -543,6 +552,34 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         setChrome(visible: !chrome.chromeVisible)
     }
 
+    // MARK: - Auto-hide chrome on page interaction
+
+    private static let learnKey = "cmdBLearnCount"
+    private var cmdBLearnCount: Int {
+        get { UserDefaults.standard.integer(forKey: Self.learnKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.learnKey) }
+    }
+
+    /// Scrolling or clicking the page hides the chrome so it's out of the way.
+    private func handlePageInteraction(_ event: NSEvent) {
+        guard chrome.chromeVisible, event.window === window else { return }
+        // Don't yank the bars away while you're typing an address.
+        if window.firstResponder is NSTextView { return }
+        // Ignore interaction with the chrome itself (dock, top bar).
+        if let hit = window.contentView?.hitTest(event.locationInWindow), isInChrome(hit) { return }
+        setChrome(visible: false)
+        if cmdBLearnCount < 5 { chrome.flashLeaveHint() }
+    }
+
+    private func isInChrome(_ view: NSView) -> Bool {
+        var v: NSView? = view
+        while let current = v {
+            if current === dockStrip || current === topStrip { return true }
+            v = current.superview
+        }
+        return false
+    }
+
     // MARK: - Tabs window (/tabs) — a separate narrow vertical panel
 
     private func setTabsWindow(visible: Bool) {
@@ -559,7 +596,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
 
     private func makeTabsWindow() -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 560),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
@@ -592,7 +629,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     /// Park it just right of the main window (or left if that's offscreen).
     private func positionTabsWindow(_ panel: NSPanel) {
         let main = window.frame
-        let width: CGFloat = 340
+        let width: CGFloat = 240
         let height = min(main.height - 40, 720)
         var x = main.maxX + 12
         if let screen = window.screen, x + width > screen.visibleFrame.maxX {
@@ -806,6 +843,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     // address bar ready to type; pressing again hides it and returns focus
     // to the page.
     @objc func toggleChromeAction(_ sender: Any?) {
+        if cmdBLearnCount < 5 { cmdBLearnCount += 1 }   // learned it → stop reminding
         if chrome.chromeVisible {
             if chrome.findMode { exitFindMode() }
             setChrome(visible: false)

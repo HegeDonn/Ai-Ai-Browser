@@ -49,6 +49,20 @@ final class ChromeModel: ObservableObject {
     }
     var actions = Actions()
 
+    // Mascot pops up when the chrome auto-hides, reminding how to get it back.
+    @Published var showLeaveHint = false
+    private var hintWork: DispatchWorkItem?
+
+    func flashLeaveHint() {
+        withAnimation { showLeaveHint = true }
+        hintWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            withAnimation { self?.showLeaveHint = false }
+        }
+        hintWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+    }
+
     private var toastWork: DispatchWorkItem?
 
     func showToast(_ text: String) {
