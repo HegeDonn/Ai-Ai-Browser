@@ -48,27 +48,114 @@ final class TabManager: NSObject, ObservableObject {
 
     func close(index: Int) {
         guard tabs.indices.contains(index) else { return }
+        // In split view, closing leaves an empty frame in place so the other
+        // frames don't jump around; a fully-empty pair then collapses.
+        if chrome?.splitActive == true {
+            emptyOut(at: index)
+            normalizeSplitFrames()
+            return
+        }
         let tab = tabs.remove(at: index)
-        let closedHost = tab.webView.url?.host
-        tab.webView.stopLoading()
-        tab.webView.removeFromSuperview()
+        disposeData(of: tab)
         if index < currentIndex {
             currentIndex -= 1
         } else if currentIndex >= tabs.count {
             currentIndex = max(0, tabs.count - 1)
         }
         sessionChanged()
+    }
 
+    /// Free a closed tab's site data (isolation harvest / shared-store wipe).
+    private func disposeData(of tab: BrowserTab) {
+        let host = tab.webView.url?.host
+        tab.webView.stopLoading()
+        tab.webView.removeFromSuperview()
         if AppSettings.shared.isolateTabs {
-            // The tab's whole data store dies with it — just save any
-            // remembered-site logins back to the vault first.
             CookieVault.harvest(from: tab.webView.configuration.websiteDataStore)
-        } else if let host = closedHost {
-            // Shared-store mode: wipe the closed site's data unless it's
-            // remembered or still open in another tab.
+        } else if let host {
             let openHosts = tabs.compactMap { $0.webView.url?.host }
             RememberedSites.purgeData(forHost: host, keepingOpenHosts: openHosts)
         }
+    }
+
+    /// Replace a tab with a fresh empty frame at the same position.
+    private func emptyOut(at index: Int) {
+        guard tabs.indices.contains(index) else { return }
+        disposeData(of: tabs[index])
+        let empty = BrowserTab(configuration: Self.freshConfiguration(), manager: self)
+        empty.loadStartPage()
+        tabs[index] = empty
+        sessionChanged()
+    }
+
+    /// Collapse any split pair whose both frames are empty. Only same-pair
+    /// empties cancel — a lone (pairless) empty is fine and stays put.
+    func normalizeSplitFrames() {
+        let focused = currentTab
+        var changed = true
+        while changed {
+            changed = false
+            var k = 0
+            while k + 1 < tabs.count {
+                if tabs[k].isEmptyFrame && tabs[k + 1].isEmptyFrame {
+                    tabs.remove(at: k + 1)
+                    tabs.remove(at: k)
+                    changed = true
+                } else {
+                    k += 2
+                }
+            }
+        }
+        if tabs.isEmpty { newTab(); return }
+        if let focused, let i = tabs.firstIndex(where: { $0 === focused }) {
+            currentIndex = i
+        } else {
+            currentIndex = min(currentIndex, tabs.count - 1)
+        }
+        sessionChanged()
+    }
+
+    /// Insert a freshly-loaded tab at a specific position (empty-slot fills).
+    @discardableResult
+    func insertTab(url: URL, at index: Int) -> BrowserTab {
+        let tab = BrowserTab(configuration: Self.freshConfiguration(), manager: self)
+        tab.hasContent = true   // it's about to load — not an empty frame
+        let at = min(max(index, 0), tabs.count)
+        tabs.insert(tab, at: at)
+        currentIndex = at
+        if AppSettings.shared.isolateTabs {
+            CookieVault.seed(into: tab.webView.configuration.websiteDataStore) { tab.load(url) }
+        } else {
+            tab.load(url)
+        }
+        sessionChanged()
+        return tab
+    }
+
+    /// A link/window.open target. In split view it lands in the *other* frame
+    /// of the pair (pushing that frame's old page to the end), so the result
+    /// appears beside what you were reading.
+    func openLinkTab(configuration: WKWebViewConfiguration) -> BrowserTab {
+        let tab = BrowserTab(configuration: configuration, manager: self)
+        if chrome?.splitActive == true {
+            let focused = currentIndex
+            let other = focused % 2 == 0 ? focused + 1 : focused - 1
+            if tabs.indices.contains(other) {
+                let displaced = tabs[other]
+                tabs[other] = tab
+                if !displaced.isEmptyFrame { tabs.append(displaced) }
+                currentIndex = other
+            } else {
+                let at = min(focused + 1, tabs.count)
+                tabs.insert(tab, at: at)
+                currentIndex = at
+            }
+        } else {
+            tabs.append(tab)
+            currentIndex = tabs.count - 1
+        }
+        sessionChanged()
+        return tab
     }
 
     func close(tab: BrowserTab) {
@@ -86,7 +173,8 @@ final class TabManager: NSObject, ObservableObject {
     }
 
     /// Close tabs that have rotted — never the current tab (you're looking at
-    /// it), never immune tabs (remembered / paused / start page).
+    /// it), never immune tabs (remembered / paused / start page). In split
+    /// view a rotted tab empties in place (close handles that).
     private func closeRottedTabs() {
         let victims = tabs.enumerated().filter { index, tab in
             index != currentIndex && (tab.rotRemaining ?? 1) <= 0
@@ -106,6 +194,25 @@ final class TabManager: NSObject, ObservableObject {
                 tab.refreshSnapshot()
             }
         }
+    }
+
+    /// Reorder: drop the dragged tab before or after the target tab. In split
+    /// view this re-pairs which sites sit next to each other. The `after` flag
+    /// (from which side of the target you dropped on) makes both directions
+    /// work. Keeps the focused tab focused across the move.
+    func moveTab(id: UUID, target targetID: UUID, after: Bool) {
+        guard id != targetID,
+              let from = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let focused = currentTab
+        let moving = tabs.remove(at: from)
+        var insertAt = tabs.firstIndex(where: { $0.id == targetID }) ?? tabs.count
+        if after { insertAt += 1 }
+        insertAt = min(max(insertAt, 0), tabs.count)
+        tabs.insert(moving, at: insertAt)
+        if let focused, let i = tabs.firstIndex(where: { $0 === focused }) {
+            currentIndex = i
+        }
+        sessionChanged()
     }
 
     func nextTab() {

@@ -21,6 +21,44 @@ extension View {
     }
 }
 
+// MARK: - Empty frame (a slot with a centered address bar, fills on submit)
+
+struct EmptyPaneView: View {
+    let onSubmit: (String) -> Void
+    @State private var text = ""
+
+    var body: some View {
+        VStack(spacing: 16) {
+            if let mascot = mascotNSImage {
+                Image(nsImage: mascot).resizable().scaledToFit()
+                    .frame(width: 110, height: 110)
+                    .opacity(0.9)
+            }
+            Text("Ai-Ai")
+                .font(.system(size: 34, weight: .bold))
+                .foregroundColor(Color(white: 0.12))
+            TextField("", text: $text,
+                      prompt: Text("Search or enter address")
+                        .foregroundColor(.white.opacity(0.45)))
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .foregroundColor(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: 320)
+                .background(Capsule().fill(Color(white: 0.16)))
+                .onSubmit {
+                    let t = text
+                    text = ""
+                    onSubmit(t)
+                }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.white)
+    }
+}
+
 // MARK: - Floating dock (bottom pill bar)
 
 /// The aye-aye mascot PNG, shared by the dock badge and the AI panel.
@@ -213,33 +251,99 @@ struct RoundButton: View {
 struct TabPillRow: View {
     @ObservedObject var tabs: TabManager
     @ObservedObject var chrome: ChromeModel
+    @State private var frames: [UUID: CGRect] = [:]
+    @State private var draggingID: UUID?
+    @State private var dragOffset: CGSize = .zero
 
     var body: some View {
+        // ScrollView restores two-finger scrolling and clips overflow to the
+        // dock. Click-drag (reorder) and trackpad scroll don't conflict.
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
-                    TabPill(
-                        tab: tab,
-                        isActive: index == tabs.currentIndex,
-                        select: { chrome.actions.selectTab(index) },
-                        close: { chrome.actions.closeTab(index) },
-                        pullOut: { chrome.tabsPanelVisible = true }
-                    )
+            // Bigger gap between pairs, tiny gap within a pair, so paired
+            // sites read as "magnetised" together in split view.
+            HStack(spacing: chrome.splitActive ? 12 : 6) {
+                if chrome.splitActive {
+                    ForEach(Array(stride(from: 0, to: tabs.tabs.count, by: 2)), id: \.self) { start in
+                        HStack(spacing: 3) {
+                            pill(tabs.tabs[start], index: start)
+                            if start + 1 < tabs.tabs.count {
+                                pill(tabs.tabs[start + 1], index: start + 1)
+                            }
+                        }
+                        .padding(3)
+                        .background(Capsule().fill(.white.opacity(0.05)))
+                    }
+                } else {
+                    ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
+                        pill(tab, index: index)
+                    }
                 }
             }
+            .padding(.vertical, 2)
         }
         .frame(maxWidth: 380)
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: true, vertical: false)   // size to content, else collapses to 0
+        .coordinateSpace(name: "pills")
+        .onPreferenceChange(CardFrameKey.self) { frames = $0 }
+    }
+
+    @ViewBuilder
+    private func pill(_ tab: BrowserTab, index: Int) -> some View {
+        TabPill(tab: tab,
+                isActive: index == tabs.currentIndex,
+                pairsRight: chrome.splitActive && index % 2 == 1,
+                splitMode: chrome.splitActive,
+                select: { chrome.actions.selectTab(index) },
+                close: { chrome.actions.closeTab(index) })
+            .background(GeometryReader { geo in
+                Color.clear.preference(key: CardFrameKey.self,
+                    value: [tab.id: geo.frame(in: .named("pills"))])
+            })
+            .offset(draggingID == tab.id ? dragOffset : .zero)
+            .zIndex(draggingID == tab.id ? 1 : 0)
+            .gesture(pillGesture(tab))
+    }
+
+    /// Drag sideways to reorder (re-pair); fling away from the dock to open
+    /// the slit. Either way you never need a command.
+    private func pillGesture(_ tab: BrowserTab) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .named("pills"))
+            .onChanged { value in
+                draggingID = tab.id
+                dragOffset = value.translation
+            }
+            .onEnded { value in
+                let loc = value.location
+                if abs(value.translation.height) > 40 {
+                    chrome.tabsPanelVisible = true             // pulled out → slit
+                } else if abs(value.translation.width) > 20,
+                          let target = frames
+                            .filter({ $0.key != tab.id })
+                            .min(by: { dist($0.value, loc) < dist($1.value, loc) }) {
+                    let after = loc.x > target.value.midX
+                    withAnimation(.spring(response: 0.3)) {
+                        tabs.moveTab(id: tab.id, target: target.key, after: after)
+                    }
+                }
+                withAnimation(.spring(response: 0.3)) { dragOffset = .zero }
+                draggingID = nil
+            }
     }
 }
 
 struct TabPill: View {
     @ObservedObject var tab: BrowserTab
     let isActive: Bool
+    var pairsRight: Bool = false
+    var splitMode: Bool = false
     let select: () -> Void
     let close: () -> Void
-    let pullOut: () -> Void
-    @State private var drag: CGSize = .zero
+
+    private var tint: Color {
+        guard splitMode else { return .white }
+        return pairsRight ? Color(red: 0.55, green: 0.80, blue: 1.0)   // blue
+                          : Color(red: 0.78, green: 0.67, blue: 1.0)   // purple
+    }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -247,8 +351,8 @@ struct TabPill: View {
                 .font(.system(size: 12))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .foregroundColor(.white.opacity(isActive ? 0.95 : 0.55))
-                .frame(maxWidth: 110)
+                .foregroundColor(tint.opacity(isActive ? 1 : 0.55))
+                .frame(maxWidth: 100)
                 .fixedSize(horizontal: true, vertical: false)
 
             Image(systemName: "xmark")
@@ -261,20 +365,7 @@ struct TabPill: View {
         .frame(height: 30)
         .background(Capsule().fill(isActive ? Palette.pillActive : Palette.pill))
         .contentShape(Capsule())
-        // Follow the finger a little, then snap back.
-        .offset(drag)
         .onTapGesture(perform: select)
-        // Pull a pill out of the dock (Safari opens a window; we reveal the
-        // tabs slit — a gesture for people who avoid commands).
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 18)
-                .onChanged { drag = $0.translation }
-                .onEnded { value in
-                    let pulled = hypot(value.translation.width, value.translation.height) > 45
-                    withAnimation(.spring(response: 0.3)) { drag = .zero }
-                    if pulled { pullOut() }
-                }
-        )
     }
 }
 
@@ -702,11 +793,38 @@ struct SettingsPanelView: View {
                     cycleButton("›") { cyclePlayerChoice(1) }
                 }
             }
+            toggleRow("Ultrawide split view",
+                      note: "Show two sites side by side when the window is very wide.",
+                      isOn: $settings.ultrawideSplit)
+            if settings.ultrawideSplit {
+                HStack {
+                    Text("Split when wider than")
+                        .font(.system(size: 13))
+                        .foregroundColor(.white)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 10) {
+                        cycleButton("‹") { cycleSplitRatio(-1) }
+                        Text(String(format: "%.1f : 1", settings.splitAspectRatio))
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundColor(purple)
+                            .frame(minWidth: 100)
+                        cycleButton("›") { cycleSplitRatio(1) }
+                    }
+                }
+            }
         }
     }
 
+    private func cycleSplitRatio(_ direction: Int) {
+        let presets: [Double] = [2.0, 2.4, 2.8, 3.2]
+        let current = presets.min(by: { abs($0 - settings.splitAspectRatio) < abs($1 - settings.splitAspectRatio) }) ?? 2.4
+        guard let index = presets.firstIndex(of: current) else { return }
+        let next = (index + direction + presets.count) % presets.count
+        settings.splitAspectRatio = presets[next]
+    }
+
     private var aboutSection: some View {
-        Text("Ai-Ai Browser 0.3")
+        Text("Ai-Ai Browser 0.7")
             .font(.system(size: 11, design: .monospaced))
             .foregroundColor(.white.opacity(0.35))
             .frame(maxWidth: .infinity)

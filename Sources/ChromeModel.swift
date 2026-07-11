@@ -9,6 +9,7 @@ final class ChromeModel: ObservableObject {
     @Published var settingsVisible = false
     @Published var bookmarksVisible = false
     @Published var tabsPanelVisible = false
+    @Published var splitActive = false
     @Published var findMode = false
     @Published var toast: String?
     /// Bumped to request keyboard focus in the URL field.
@@ -44,6 +45,7 @@ final class ChromeModel: ObservableObject {
         var enterAI: () -> Void = {}
         var exitAI: () -> Void = {}
         var askAI: (String) -> Void = { _ in }
+        var raiseWindow: () -> Void = {}
     }
     var actions = Actions()
 

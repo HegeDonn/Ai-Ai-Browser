@@ -52,6 +52,18 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var started = false
 
+    // Ultrawide split view (stage 1): two panes side by side.
+    private enum Side { case left, right }
+    private var splitActive = false
+    private var leftIndex = 0
+    private var rightIndex = 1
+    private var focusedSide: Side = .left
+    private lazy var leftPane = Self.makePaneContainer()
+    private lazy var rightPane = Self.makePaneContainer()
+    /// A pane narrower than this (in points) gets zoomed out so sites still
+    /// see a desktop-width layout.
+    private let splitZoomTarget: CGFloat = 1100
+
     private static let topStripHeight: CGFloat = 56
     private static let dockStripHeight: CGFloat = 96
 
@@ -78,6 +90,30 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         // Reveal the chrome briefly on launch, like the Python version.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             self?.setChrome(visible: true)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.evaluateSplit()
+        }
+
+        // Keep the tabs panel on the browser's Space as Spaces change.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.syncTabsWindowToActiveSpace()
+        }
+
+        // In split view, clicking a pane focuses it (global chrome follows).
+        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, self.splitActive, event.window === self.window else { return event }
+            let point = self.webContainer.convert(event.locationInWindow, from: nil)
+            let side: Side = point.x < self.webContainer.bounds.midX ? .left : .right
+            if side != self.focusedSide {
+                self.focusedSide = side
+                let index = side == .left ? self.leftIndex : self.rightIndex
+                self.updateFocusGlow()
+                self.tabManager.currentIndex = index
+            }
+            return event
         }
 
         // Esc closes the help/settings overlays even when the page has focus.
@@ -162,6 +198,170 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         repositionTrafficLights()
+        evaluateSplit()
+    }
+
+    /// Keep the tabs panel on whatever Space the browser is on. When the
+    /// active Space changes: show it if the browser is here, hide it if not
+    /// (it'll reappear when you return to the browser's Space).
+    private func syncTabsWindowToActiveSpace() {
+        guard chrome.tabsPanelVisible, let panel = tabsWindow else { return }
+        if window.isOnActiveSpace {
+            panel.orderFront(nil)   // moveToActiveSpace brings it to this Space
+        } else {
+            panel.orderOut(nil)
+        }
+    }
+
+    // MARK: - Ultrawide split view (stage 1)
+
+    private static func makePaneContainer() -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.borderWidth = 0
+        view.layer?.borderColor = NSColor(red: 0.55, green: 0.42, blue: 1.0, alpha: 0.9).cgColor
+        return view
+    }
+
+    /// Decide whether to be split based on the window aspect ratio, then
+    /// (re)lay out. Called on resize, tab changes, settings changes, launch.
+    func evaluateSplit() {
+        let f = window.frame
+        let aspect = f.width / max(1, f.height)
+        let want = AppSettings.shared.ultrawideSplit
+            && aspect >= AppSettings.shared.splitAspectRatio
+            && tabManager.tabs.count >= 2
+        if want && !splitActive {
+            enterSplit()
+        } else if !want && splitActive {
+            exitSplit()
+        } else if splitActive {
+            layoutPanes()
+        }
+    }
+
+    private func enterSplit() {
+        guard tabManager.tabs.count >= 2 else { return }
+        splitActive = true
+        chrome.splitActive = true
+        currentWebView?.removeFromSuperview()
+        currentWebView = nil
+        layoutPanes()
+    }
+
+    private func exitSplit() {
+        splitActive = false
+        chrome.splitActive = false
+        for pane in [leftPane, rightPane] {
+            pane.subviews.forEach { $0.removeFromSuperview() }
+            pane.removeFromSuperview()
+        }
+        // Restore full zoom on every tab (any could have been zoomed).
+        for tab in tabManager.tabs { tab.webView.pageZoom = 1.0 }
+        showCurrentTab()
+    }
+
+    /// The pair of tabs to show: consecutive by order. currentIndex's pair
+    /// starts at the even index; the partner is the next one (if it exists).
+    private func splitPair() -> (left: Int, right: Int?) {
+        let start = (tabManager.currentIndex / 2) * 2
+        let partner = start + 1
+        return (start, tabManager.tabs.indices.contains(partner) ? partner : nil)
+    }
+
+    private func layoutPanes() {
+        guard splitActive else { return }
+        let (left, right) = splitPair()
+        guard tabManager.tabs.indices.contains(left) else { return }
+        leftIndex = left
+        rightIndex = right ?? left
+        focusedSide = tabManager.currentIndex % 2 == 0 ? .left : .right
+
+        // Always two panes side by side.
+        let b = webContainer.bounds
+        let gap: CGFloat = 2
+        let halfW = (b.width - gap) / 2
+        leftPane.frame = NSRect(x: 0, y: 0, width: halfW, height: b.height)
+        rightPane.frame = NSRect(x: halfW + gap, y: 0, width: halfW, height: b.height)
+        if leftPane.superview == nil { webContainer.addSubview(leftPane) }
+        if rightPane.superview == nil { webContainer.addSubview(rightPane) }
+
+        fill(leftPane, slot: left)
+        if let right {
+            fill(rightPane, slot: right)
+        } else {
+            // Odd: the missing partner is an empty frame that creates a real
+            // tab when you type into it.
+            installEmpty(in: rightPane) { [weak self] text in
+                self?.fillVirtualSlot(after: left, text: text)
+            }
+        }
+        updateFocusGlow()
+    }
+
+    /// Put a tab's web view (or an empty-frame view) into a pane.
+    private func fill(_ pane: NSView, slot index: Int) {
+        guard tabManager.tabs.indices.contains(index) else { return }
+        let tab = tabManager.tabs[index]
+        if tab.isEmptyFrame {
+            installEmpty(in: pane) { [weak self] text in
+                self?.fillSlot(index, in: pane, text: text)
+            }
+        } else {
+            install(tab.webView, in: pane)
+            tab.webView.pageZoom = min(1.0, pane.bounds.width / splitZoomTarget)
+        }
+    }
+
+    private func install(_ webView: WKWebView, in pane: NSView) {
+        // Clear anything else in the pane (old web view or empty-frame host),
+        // or it stays on top and the pane looks unchanged.
+        for sub in pane.subviews where sub !== webView {
+            sub.removeFromSuperview()
+        }
+        if webView.superview !== pane {
+            webView.removeFromSuperview()
+            webView.frame = pane.bounds
+            webView.autoresizingMask = [.width, .height]
+            pane.addSubview(webView)
+        } else {
+            webView.frame = pane.bounds
+        }
+    }
+
+    private func installEmpty(in pane: NSView, onSubmit: @escaping (String) -> Void) {
+        pane.subviews.forEach { $0.removeFromSuperview() }
+        let host = NSHostingView(rootView: AnyView(EmptyPaneView(onSubmit: onSubmit)))
+        host.frame = pane.bounds
+        host.autoresizingMask = [.width, .height]
+        pane.addSubview(host)
+    }
+
+    private func fillSlot(_ index: Int, in pane: NSView, text: String) {
+        guard tabManager.tabs.indices.contains(index), let url = resolveURL(text) else { return }
+        let tab = tabManager.tabs[index]
+        tab.load(url)
+        // Swap the empty-frame view for the web view right away.
+        install(tab.webView, in: pane)
+        tab.webView.pageZoom = min(1.0, pane.bounds.width / splitZoomTarget)
+    }
+
+    private func fillVirtualSlot(after left: Int, text: String) {
+        guard let url = resolveURL(text) else { return }
+        tabManager.insertTab(url: url, at: left + 1)
+    }
+
+    private func updateFocusGlow() {
+        leftPane.layer?.borderWidth = focusedSide == .left ? 2 : 0
+        rightPane.layer?.borderWidth = focusedSide == .right ? 2 : 0
+    }
+
+    /// currentIndex changed (pane click, slit pick, new tab, reorder): the
+    /// pair is derived from it, so just relayout.
+    private func syncSplitToCurrent() {
+        guard splitActive else { return }
+        if tabManager.tabs.count < 2 { exitSplit(); return }
+        layoutPanes()
     }
 
     // The tabs panel's own close button should sync the toggle state.
@@ -248,18 +448,28 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             selectTab: { [weak self] index in self?.tabManager.currentIndex = index },
             enterAI: { [weak self] in self?.enterAIMode() },
             exitAI: { [weak self] in self?.exitAIMode() },
-            askAI: { [weak self] question in self?.askAI(question) }
+            askAI: { [weak self] question in self?.askAI(question) },
+            raiseWindow: { [weak self] in
+                NSApp.activate(ignoringOtherApps: true)
+                self?.window.makeKeyAndOrderFront(nil)
+            }
         )
     }
 
     private func bind() {
         tabManager.$tabs
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.showCurrentTab() }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if self.splitActive { self.evaluateSplit() } else { self.showCurrentTab() }
+            }
             .store(in: &cancellables)
         tabManager.$currentIndex
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.showCurrentTab() }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if self.splitActive { self.syncSplitToCurrent() } else { self.showCurrentTab() }
+            }
             .store(in: &cancellables)
         chrome.$settingsVisible
             .receive(on: DispatchQueue.main)
@@ -275,11 +485,13 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .store(in: &cancellables)
         AppSettings.shared.onChange = { [weak self] in
             self?.tabManager.applyPreferences()
+            self?.evaluateSplit()
         }
         tabManager.startRotTimer()
     }
 
     private func showCurrentTab() {
+        if splitActive { return }   // panes are managed by layoutPanes()
         guard let tab = tabManager.currentTab else {
             if started { window.close() }
             return
@@ -339,7 +551,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             tabsWindow = panel
             positionTabsWindow(panel)
             tabManager.refreshPanelSnapshots()
-            panel.orderFront(nil)
+            panel.orderFront(nil)   // moveToActiveSpace → opens on the browser's Space
         } else {
             tabsWindow?.orderOut(nil)
         }
@@ -347,22 +559,24 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
 
     private func makeTabsWindow() -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 260, height: 640),
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 560),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
-        panel.isMovableByWindowBackground = true
+        // NOT movable-by-background: that would hijack card drags (reorder).
+        // The window still moves by dragging its titlebar strip at the top.
+        panel.isMovableByWindowBackground = false
         panel.backgroundColor = .clear
         panel.hidesOnDeactivate = false
         panel.level = .floating
-        // Follow across Spaces / desktops, and float over fullscreen windows,
-        // so the slit is always where the browser is.
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // Hops to the active Space when ordered front; float over fullscreen.
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
         panel.delegate = self
-        panel.minSize = NSSize(width: 200, height: 300)
+        // Don't let it shrink smaller than the two frames + close dot fit.
+        panel.minSize = NSSize(width: 240, height: 240)
         // The window's own controls do nothing useful here — the red close
         // dot in the SwiftUI content replaces them.
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
@@ -378,7 +592,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     /// Park it just right of the main window (or left if that's offscreen).
     private func positionTabsWindow(_ panel: NSPanel) {
         let main = window.frame
-        let width: CGFloat = 260
+        let width: CGFloat = 340
         let height = min(main.height - 40, 720)
         var x = main.maxX + 12
         if let screen = window.screen, x + width > screen.visibleFrame.maxX {
@@ -440,18 +654,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             return
         }
 
-        let url: URL?
-        if input.hasPrefix("about:") {
-            url = URL(string: input)
-        } else if input.contains(".") && !input.contains(" ") {
-            let candidate = (input.hasPrefix("http://") || input.hasPrefix("https://"))
-                ? input : "https://" + input
-            url = URL(string: candidate)
-        } else {
-            let query = input.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? input
-            url = URL(string: AppSettings.shared.searchEngine.queryURL(for: query))
-        }
-        guard let url else { return }
+        guard let url = resolveURL(input) else { return }
 
         tab.load(url)
         focusWebView()
@@ -460,6 +663,22 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self, !self.chrome.findMode else { return }
             self.setChrome(visible: false)
+        }
+    }
+
+    /// Turn address-bar text into a URL: explicit address, or a search.
+    func resolveURL(_ text: String) -> URL? {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty else { return nil }
+        if input.hasPrefix("about:") {
+            return URL(string: input)
+        } else if input.contains(".") && !input.contains(" ") {
+            let candidate = (input.hasPrefix("http://") || input.hasPrefix("https://"))
+                ? input : "https://" + input
+            return URL(string: candidate)
+        } else {
+            let query = input.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? input
+            return URL(string: AppSettings.shared.searchEngine.queryURL(for: query))
         }
     }
 

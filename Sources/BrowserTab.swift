@@ -74,7 +74,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         ]
     }
 
+    /// True once the tab is pointed at a real page (even before it finishes
+    /// loading). An empty frame is one with no content.
+    var hasContent = false
+
     func load(_ url: URL) {
+        hasContent = true
         markActive()
         webView.load(URLRequest(url: url))
     }
@@ -149,6 +154,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     }
 
     func loadStartPage() {
+        hasContent = false
         webView.loadHTMLString(StartPage.html(), baseURL: nil)
         title = "Ai-Ai"
     }
@@ -156,6 +162,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     var isStartPage: Bool {
         webView.url == nil || webView.url?.absoluteString == "about:blank"
     }
+
+    /// Whether to render this as an empty frame (mascot + address bar).
+    var isEmptyFrame: Bool { !hasContent }
 
     /// Short label for the tab pill.
     var pillLabel: String {
@@ -261,7 +270,8 @@ extension BrowserTab: WKUIDelegate {
                  for navigationAction: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let manager else { return nil }
-        let tab = manager.newTab(url: nil, configuration: configuration, select: true)
+        // In split view this lands in the other pane; otherwise a normal new tab.
+        let tab = manager.openLinkTab(configuration: configuration)
         return tab.webView
     }
 

@@ -45,6 +45,14 @@ final class AppSettings: ObservableObject {
     @Published var searchEngine: SearchEngine {
         didSet { UserDefaults.standard.set(searchEngine.rawValue, forKey: "searchEngine") }
     }
+    // Ultrawide split view: two sites side by side when the window is very
+    // wide. Optional, on by default, tunable threshold.
+    @Published var ultrawideSplit: Bool {
+        didSet { save("ultrawideSplit", ultrawideSplit); onChange?() }
+    }
+    @Published var splitAspectRatio: Double {
+        didSet { UserDefaults.standard.set(splitAspectRatio, forKey: "splitAspectRatio"); onChange?() }
+    }
     /// Ai-Ai Player experiment (see AiAiPlayer.swift — easily removable).
     @Published var playerChoice: AiAiPlayer.Choice {
         didSet { UserDefaults.standard.set(playerChoice.rawValue, forKey: "playerChoice") }
@@ -56,10 +64,14 @@ final class AppSettings: ObservableObject {
             "isolateTabs": true,
             "blockPopups": true,
             "warnFraudulentSites": true,
+            "ultrawideSplit": true,
+            "splitAspectRatio": 2.4,
         ])
         isolateTabs = defaults.bool(forKey: "isolateTabs")
         blockPopups = defaults.bool(forKey: "blockPopups")
         warnFraudulentSites = defaults.bool(forKey: "warnFraudulentSites")
+        ultrawideSplit = defaults.bool(forKey: "ultrawideSplit")
+        splitAspectRatio = defaults.double(forKey: "splitAspectRatio")
         searchEngine = SearchEngine(rawValue: defaults.string(forKey: "searchEngine") ?? "") ?? .qwant
         playerChoice = AiAiPlayer.Choice(rawValue: defaults.string(forKey: "playerChoice") ?? "") ?? .ask
     }

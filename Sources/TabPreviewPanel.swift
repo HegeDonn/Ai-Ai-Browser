@@ -2,28 +2,65 @@ import SwiftUI
 
 private let panelAccent = Color(red: 0.55, green: 0.42, blue: 1.0)
 
+/// Distance from a rect's centre to a point — for nearest-card drop targeting.
+func dist(_ rect: CGRect, _ p: CGPoint) -> CGFloat {
+    hypot(rect.midX - p.x, rect.midY - p.y)
+}
+
 // MARK: - Contents of the separate vertical tabs window
+
+/// Reports each card's frame so the drag can find its drop target.
+struct CardFrameKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
 
 struct TabsWindowView: View {
     @ObservedObject var chrome: ChromeModel
     @ObservedObject var tabs: TabManager
     private let tick = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
     @State private var now = Date()
+    @State private var frames: [UUID: CGRect] = [:]
+    @State private var draggingID: UUID?
+    @State private var dragOffset: CGSize = .zero
+
+    private let columns = [GridItem(.flexible(), spacing: 12),
+                           GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 12) {
-                    ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
-                        TabPreviewCard(tab: tab, isCurrent: index == tabs.currentIndex,
-                                       select: { tabs.currentIndex = index },
-                                       close: { tabs.close(tab: tab) })
+                VStack(spacing: 10) {
+                    if chrome.splitActive {
+                        // Each pair is wrapped in one framed group — a little
+                        // window holding the two sites shown side by side.
+                        ForEach(Array(stride(from: 0, to: tabs.tabs.count, by: 2)), id: \.self) { start in
+                            HStack(spacing: 6) {
+                                card(tabs.tabs[start], index: start)
+                                if start + 1 < tabs.tabs.count {
+                                    card(tabs.tabs[start + 1], index: start + 1)
+                                } else {
+                                    Color.clear.frame(maxWidth: .infinity)
+                                }
+                            }
+                            .padding(6)
+                            .background(groupFrame(activePair: activePair(start)))
+                        }
+                    } else {
+                        // Normal mode: one site per row.
+                        ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
+                            card(tab, index: index)
+                        }
                     }
                 }
-                .padding(14)
+                .padding(10)
                 .padding(.top, 26)   // clear the close dot
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .coordinateSpace(name: "slit")
+            .onPreferenceChange(CardFrameKey.self) { frames = $0 }
             // Same Liquid Glass as the address bar — here it blurs the
             // desktop behind the floating window for real.
             .glassEffect(.regular.tint(.black.opacity(0.4)), in: Rectangle())
@@ -50,6 +87,69 @@ struct TabsWindowView: View {
             now = t
             tabs.refreshPanelSnapshots()
         }
+    }
+
+    /// One draggable preview card with frame reporting for drop detection.
+    @ViewBuilder
+    private func card(_ tab: BrowserTab, index: Int) -> some View {
+        TabPreviewCard(tab: tab,
+                       isCurrent: index == tabs.currentIndex,
+                       pairsRight: chrome.splitActive && index % 2 == 1,
+                       select: {
+                           tabs.currentIndex = index
+                           chrome.actions.raiseWindow()   // pop the browser up front
+                       },
+                       close: { tabs.close(tab: tab) })
+            .background(GeometryReader { geo in
+                Color.clear.preference(key: CardFrameKey.self,
+                    value: [tab.id: geo.frame(in: .named("slit"))])
+            })
+            .offset(draggingID == tab.id ? dragOffset : .zero)
+            .zIndex(draggingID == tab.id ? 1 : 0)
+            .gesture(reorderGesture(for: tab))
+    }
+
+    private func activePair(_ start: Int) -> Bool {
+        tabs.currentIndex == start || tabs.currentIndex == start + 1
+    }
+
+    private func groupFrame(activePair: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 14)
+            .fill(.white.opacity(0.05))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(activePair ? panelAccent.opacity(0.7) : .white.opacity(0.12),
+                            lineWidth: 1)
+            )
+    }
+
+    /// Manual drag-to-reorder: lift a card, drop it on another to move it
+    /// there. Reordering is what re-pairs the split panes.
+    private func reorderGesture(for tab: BrowserTab) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .named("slit"))
+            .onChanged { value in
+                draggingID = tab.id
+                dragOffset = value.translation
+            }
+            .onEnded { value in
+                let moved = hypot(value.translation.width, value.translation.height)
+                let loc = value.location
+                // Nearest card to where you dropped — forgiving of gaps
+                // between the pair frames.
+                if moved > 20,
+                   let target = frames
+                    .filter({ $0.key != tab.id })
+                    .min(by: { dist($0.value, loc) < dist($1.value, loc) }) {
+                    let f = target.value
+                    let after = loc.y > f.midY + 8
+                        || (abs(loc.y - f.midY) <= 40 && loc.x > f.midX)
+                    withAnimation(.spring(response: 0.3)) {
+                        tabs.moveTab(id: tab.id, target: target.key, after: after)
+                    }
+                }
+                draggingID = nil
+                dragOffset = .zero
+            }
     }
 }
 
@@ -82,9 +182,16 @@ struct CloseDot: View {
 struct TabPreviewCard: View {
     @ObservedObject var tab: BrowserTab
     let isCurrent: Bool
+    /// Right side of a split pair — tinted blue; left side purple.
+    var pairsRight: Bool = false
     let select: () -> Void
     let close: () -> Void
     @State private var hovering = false
+
+    private var pairTint: Color {
+        pairsRight ? Color(red: 0.55, green: 0.80, blue: 1.0)
+                   : Color(red: 0.78, green: 0.67, blue: 1.0)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -94,13 +201,14 @@ struct TabPreviewCard: View {
                     Image(nsImage: snapshot)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
-                        .frame(height: 130)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 72)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                 } else {
                     Image(systemName: "globe")
-                        .font(.system(size: 26))
+                        .font(.system(size: 22))
                         .foregroundColor(.white.opacity(0.25))
-                        .frame(maxWidth: .infinity, minHeight: 130)
+                        .frame(maxWidth: .infinity, minHeight: 72)
                 }
 
                 // Close button appears on hover, top-right.
@@ -132,19 +240,23 @@ struct TabPreviewCard: View {
                     }
                 }
             }
-            .frame(height: 130)
+            .frame(maxWidth: .infinity)
+            .frame(height: 72)
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .stroke(isCurrent ? panelAccent : .clear, lineWidth: 2)
+                    .stroke(isCurrent ? panelAccent : pairTint.opacity(0.35),
+                            lineWidth: isCurrent ? 2 : 1)
             )
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
             .onHover { hovering = $0 }
 
             Text(tab.pillLabel)
-                .font(.system(size: 12))
+                .font(.system(size: 10))
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .foregroundColor(.white.opacity(isCurrent ? 0.95 : 0.7))
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
