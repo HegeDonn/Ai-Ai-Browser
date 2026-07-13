@@ -52,7 +52,11 @@ struct URLBarField: NSViewRepresentable {
         field.fullURL = modal ? "" : tab.urlString
         let placeholder: String
         if chrome.aiMode {
-            placeholder = "Ask Ai-Ai about this page…  (Esc to leave)"
+            if let skill = chrome.selectedSkill {
+                placeholder = "\(skill.name) ▸ add a task, or ↵ to run  (Esc to leave)"
+            } else {
+                placeholder = "Ask Ai-Ai, or pick a skill…  (Esc to leave)"
+            }
         } else if chrome.findMode {
             placeholder = "Find in page…"
         } else {
@@ -83,7 +87,7 @@ struct URLBarField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextFieldDelegate {
         /// All address-bar commands, alphabetical — the ↑/↓ cycle order.
         static let commands = ["/ai", "/bookmark", "/forget", "/help", "/pause",
-                               "/remember", "/resume", "/settings", "/tabs"]
+                               "/remember", "/resume", "/settings", "/skills", "/tabs"]
 
         var chrome: ChromeModel
         var lastFocusToken = 0
@@ -166,6 +170,7 @@ struct URLBarField: NSViewRepresentable {
         func fieldDidFocus(_ field: NSTextField) {
             clearSuggestions()
             typedText = ""
+            chrome.urlBarEditing = true
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -264,6 +269,7 @@ struct URLBarField: NSViewRepresentable {
         func controlTextDidEndEditing(_ notification: Notification) {
             guard let field = notification.object as? SmartTextField else { return }
             clearSuggestions()
+            chrome.urlBarEditing = false
             if !chrome.findMode {
                 field.stringValue = displayURL(field.fullURL)
             }

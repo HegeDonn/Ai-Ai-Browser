@@ -11,6 +11,8 @@ final class TabManager: NSObject, ObservableObject {
 
     weak var chrome: ChromeModel?
     private var rotTimer: Timer?
+    /// Called when any tab finishes loading a page (drives standing skills).
+    var onPageLoaded: ((BrowserTab) -> Void)?
 
     var currentTab: BrowserTab? {
         tabs.indices.contains(currentIndex) ? tabs[currentIndex] : nil
@@ -22,28 +24,66 @@ final class TabManager: NSObject, ObservableObject {
     func newTab(url: URL? = nil,
                 configuration: WKWebViewConfiguration? = nil,
                 select: Bool = true) -> BrowserTab {
-        // Popups (createWebViewWith) must use the configuration WebKit hands us.
-        let config = configuration ?? Self.freshConfiguration()
+        // Popups (createWebViewWith) must use the configuration WebKit hands us
+        // and inherit their opener's container. Otherwise the store is chosen
+        // from the destination host: its own persistent container if remembered,
+        // a fresh ephemeral one if not.
+        let opener = currentTab
+        let config = configuration ?? Self.freshConfiguration(forHost: url?.host)
         let tab = BrowserTab(configuration: config, manager: self)
+        tab.containerHost = configuration == nil
+            ? SiteStores.canonicalRememberedHost(for: url?.host)
+            : opener?.containerHost
         tabs.append(tab)
         if select { currentIndex = tabs.count - 1 }
 
-        let startLoading = {
-            if let url {
-                tab.load(url)
-            } else if configuration == nil {
-                tab.loadStartPage()
-            }
-        }
-        // Isolated tabs start empty — copy remembered-site cookies in first
-        // so logins work. Popups inherit their opener's store; skip those.
-        if configuration == nil && AppSettings.shared.isolateTabs {
-            CookieVault.seed(into: config.websiteDataStore, completion: startLoading)
-        } else {
-            startLoading()
+        if let url {
+            tab.load(url)
+        } else if configuration == nil {
+            tab.loadStartPage()
         }
         sessionChanged()
         return tab
+    }
+
+    /// Route a navigation to the tab/store its destination belongs to. Returns
+    /// true if it was re-homed elsewhere (the caller must not load in place).
+    /// This is the "sealed room": a tab only ever loads hosts whose container
+    /// matches its own.
+    @discardableResult
+    func routeIfNeeded(url: URL, from tab: BrowserTab) -> Bool {
+        guard AppSettings.shared.isolateTabs else { return false }
+        let target = SiteStores.canonicalRememberedHost(for: url.host)
+        if target == tab.containerHost { return false }   // same context → in place
+        openRouted(url: url, from: tab)
+        return true
+    }
+
+    /// Open `url` in a store matching its container. If the source tab is a
+    /// blank start page, or we're re-homing the same site (e.g. just after
+    /// `/remember`), reuse the tab in place; otherwise open a new tab beside it
+    /// and leave the source where it was.
+    func openRouted(url: URL, from source: BrowserTab) {
+        let sourceHost = URL(string: source.urlString)?.host
+        if source.isEmptyFrame || SiteStores.sameSite(url.host, sourceHost) {
+            replaceTab(source, with: url)
+        } else {
+            newTab(url: url)
+        }
+    }
+
+    private func replaceTab(_ source: BrowserTab, with url: URL) {
+        guard let idx = tabs.firstIndex(where: { $0 === source }) else {
+            newTab(url: url); return
+        }
+        let tab = BrowserTab(configuration: Self.freshConfiguration(forHost: url.host), manager: self)
+        tab.containerHost = SiteStores.canonicalRememberedHost(for: url.host)
+        tab.load(url)
+        source.webView.stopLoading()
+        source.webView.removeFromSuperview()
+        tabs[idx] = tab
+        currentIndex = idx
+        sessionChanged()
     }
 
     func close(index: Int) {
@@ -65,14 +105,15 @@ final class TabManager: NSObject, ObservableObject {
         sessionChanged()
     }
 
-    /// Free a closed tab's site data (isolation harvest / shared-store wipe).
+    /// Free a closed tab's web view. With isolation on there's nothing else to
+    /// do: an ephemeral store evaporates with the view, and a remembered site's
+    /// persistent container is meant to survive. With isolation off (shared
+    /// .default() store) we wipe the closed site's data unless it's remembered.
     private func disposeData(of tab: BrowserTab) {
         let host = tab.webView.url?.host
         tab.webView.stopLoading()
         tab.webView.removeFromSuperview()
-        if AppSettings.shared.isolateTabs {
-            CookieVault.harvest(from: tab.webView.configuration.websiteDataStore)
-        } else if let host {
+        if !AppSettings.shared.isolateTabs, let host {
             let openHosts = tabs.compactMap { $0.webView.url?.host }
             RememberedSites.purgeData(forHost: host, keepingOpenHosts: openHosts)
         }
@@ -82,7 +123,7 @@ final class TabManager: NSObject, ObservableObject {
     private func emptyOut(at index: Int) {
         guard tabs.indices.contains(index) else { return }
         disposeData(of: tabs[index])
-        let empty = BrowserTab(configuration: Self.freshConfiguration(), manager: self)
+        let empty = BrowserTab(configuration: Self.freshConfiguration(forHost: nil), manager: self)
         empty.loadStartPage()
         tabs[index] = empty
         sessionChanged()
@@ -118,16 +159,13 @@ final class TabManager: NSObject, ObservableObject {
     /// Insert a freshly-loaded tab at a specific position (empty-slot fills).
     @discardableResult
     func insertTab(url: URL, at index: Int) -> BrowserTab {
-        let tab = BrowserTab(configuration: Self.freshConfiguration(), manager: self)
+        let tab = BrowserTab(configuration: Self.freshConfiguration(forHost: url.host), manager: self)
+        tab.containerHost = SiteStores.canonicalRememberedHost(for: url.host)
         tab.hasContent = true   // it's about to load — not an empty frame
         let at = min(max(index, 0), tabs.count)
         tabs.insert(tab, at: at)
         currentIndex = at
-        if AppSettings.shared.isolateTabs {
-            CookieVault.seed(into: tab.webView.configuration.websiteDataStore) { tab.load(url) }
-        } else {
-            tab.load(url)
-        }
+        tab.load(url)
         sessionChanged()
         return tab
     }
@@ -136,7 +174,9 @@ final class TabManager: NSObject, ObservableObject {
     /// of the pair (pushing that frame's old page to the end), so the result
     /// appears beside what you were reading.
     func openLinkTab(configuration: WKWebViewConfiguration) -> BrowserTab {
+        let opener = currentTab
         let tab = BrowserTab(configuration: configuration, manager: self)
+        tab.containerHost = opener?.containerHost   // popup shares opener's store
         if chrome?.splitActive == true {
             let focused = currentIndex
             let other = focused % 2 == 0 ? focused + 1 : focused - 1
@@ -262,7 +302,7 @@ final class TabManager: NSObject, ObservableObject {
 
     // MARK: - Configuration
 
-    static func freshConfiguration() -> WKWebViewConfiguration {
+    static func freshConfiguration(forHost host: String?) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
         // Look like Safari so sites serve their normal Mac experience.
         config.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
@@ -270,8 +310,11 @@ final class TabManager: NSObject, ObservableObject {
         config.preferences.isElementFullscreenEnabled = true
         // Allow media autoplay (the Ai-Ai Player embed relies on it).
         config.mediaTypesRequiringUserActionForPlayback = []
-        // Isolation: each tab gets a private, ephemeral data store.
-        config.websiteDataStore = AppSettings.shared.isolateTabs ? .nonPersistent() : .default()
+        // Data store: a remembered site's own persistent container, else a
+        // fresh ephemeral store. With isolation off, everything shares .default().
+        config.websiteDataStore = AppSettings.shared.isolateTabs
+            ? SiteStores.store(forHost: host)
+            : .default()
         config.preferences.isFraudulentWebsiteWarningEnabled = AppSettings.shared.warnFraudulentSites
         return config
     }

@@ -46,6 +46,8 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private var dockStrip: NSHostingView<AnyView>!
     private var settingsHost: NSHostingView<AnyView>!
     private var bookmarksHost: NSHostingView<AnyView>!
+    private var skillsHost: NSHostingView<AnyView>!
+    private var paletteHost: NSHostingView<AnyView>!
     private var tabsWindow: NSPanel?
     private var overlayContainer: PassThroughView!
     private var currentWebView: WKWebView?
@@ -82,6 +84,8 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         bind()
 
         tabManager.chrome = chrome
+        chrome.skills = Skills.load()
+        tabManager.onPageLoaded = { [weak self] tab in self?.runStandingIfNeeded(tab) }
         if !tabManager.restoreSession() {
             tabManager.newTab()
         }
@@ -105,7 +109,11 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         // In split view, clicking a pane focuses it (global chrome follows).
         NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard let self else { return event }
-            if self.splitActive, event.window === self.window {
+            // Only clicks on the actual page switch panes — not clicks on the
+            // chrome (address bar, dock, top bar), which would otherwise flip
+            // focus to whichever half the bar happens to sit under.
+            let onChrome = self.window.contentView?.hitTest(event.locationInWindow).map(self.isInChrome) ?? false
+            if self.splitActive, event.window === self.window, !onChrome {
                 let point = self.webContainer.convert(event.locationInWindow, from: nil)
                 let side: Side = point.x < self.webContainer.bounds.midX ? .left : .right
                 if side != self.focusedSide {
@@ -115,13 +123,6 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                     self.tabManager.currentIndex = index
                 }
             }
-            self.handlePageInteraction(event)
-            return event
-        }
-
-        // Scrolling the page (the classic "get out of my way") auto-hides.
-        NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            self?.handlePageInteraction(event)
             return event
         }
 
@@ -149,6 +150,14 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             }
             if self.chrome.bookmarksVisible {
                 self.chrome.bookmarksVisible = false
+                return nil
+            }
+            if self.chrome.skillsVisible {
+                self.chrome.skillsVisible = false
+                return nil
+            }
+            if self.chrome.standingActive {
+                self.closeAIDisplay()
                 return nil
             }
             if self.chrome.tabsPanelVisible {
@@ -421,6 +430,29 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         dockStrip.isHidden = true
         content.addSubview(dockStrip)
 
+        // Always-visible grabber handle beneath the address bar: click to slide
+        // the chrome down out of the way, click again to bring it back. This is
+        // the one visible way to hide the bar — it never auto-hides.
+        let knob = NSHostingView(rootView: AnyView(
+            GrabberHandle(toggle: { [weak self] in self?.toggleChrome() })
+        ))
+        let knobW: CGFloat = 84, knobH: CGFloat = 22
+        knob.frame = NSRect(x: (bounds.width - knobW) / 2, y: 0, width: knobW, height: knobH)
+        knob.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+        content.addSubview(knob)
+
+        // Skills palette — interactive (the overlay layer swallows clicks, so
+        // the palette needs its own host). Hidden until AI mode with no skill
+        // picked yet; toggled from bind().
+        paletteHost = NSHostingView(rootView: AnyView(SkillPaletteHost(chrome: chrome)))
+        // Cover everything *above* the dock so the address bar + skill token
+        // stay clickable while the palette is up.
+        let dockZone: CGFloat = 92
+        paletteHost.frame = NSRect(x: 0, y: dockZone, width: bounds.width, height: bounds.height - dockZone)
+        paletteHost.autoresizingMask = [.width, .height]
+        paletteHost.isHidden = true
+        content.addSubview(paletteHost)
+
         // Interactive settings panel (unlike the passthrough overlays, this
         // one takes clicks — it's modal while visible).
         settingsHost = NSHostingView(rootView: AnyView(
@@ -440,6 +472,12 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         bookmarksHost.isHidden = true
         content.addSubview(bookmarksHost)
 
+        // Skills manager (/skills) — view, edit, add, delete.
+        skillsHost = NSHostingView(rootView: AnyView(SkillsSettingsView(chrome: chrome)))
+        skillsHost.frame = bounds
+        skillsHost.autoresizingMask = [.width, .height]
+        skillsHost.isHidden = true
+        content.addSubview(skillsHost)
     }
 
     private func wireActions() {
@@ -461,7 +499,13 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             raiseWindow: { [weak self] in
                 NSApp.activate(ignoringOtherApps: true)
                 self?.window.makeKeyAndOrderFront(nil)
-            }
+            },
+            reloadSkills: { [weak self] in self?.chrome.skills = Skills.load() },
+            openSkills: { [weak self] in
+                self?.exitAIMode()
+                self?.chrome.skillsVisible = true
+            },
+            closeAI: { [weak self] in self?.closeAIDisplay() }
         )
     }
 
@@ -477,6 +521,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.chrome.currentHost = self.tabManager.currentTab?.webView.url?.host ?? ""
                 if self.splitActive { self.syncSplitToCurrent() } else { self.showCurrentTab() }
             }
             .store(in: &cancellables)
@@ -488,9 +533,22 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visible in self?.bookmarksHost.isHidden = !visible }
             .store(in: &cancellables)
+        chrome.$skillsVisible
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] visible in self?.skillsHost.isHidden = !visible }
+            .store(in: &cancellables)
         chrome.$tabsPanelVisible
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visible in self?.setTabsWindow(visible: visible) }
+            .store(in: &cancellables)
+        // The palette shows in AI mode until a run starts — as the grid while
+        // picking, then the compact action strip once a skill is chosen.
+        Publishers.CombineLatest3(chrome.$aiMode, chrome.$aiBusy, chrome.$aiAnswer)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] mode, busy, answer in
+                let picking = mode && !busy && (answer ?? "").isEmpty
+                self?.paletteHost?.isHidden = !picking
+            }
             .store(in: &cancellables)
         AppSettings.shared.onChange = { [weak self] in
             self?.tabManager.applyPreferences()
@@ -552,25 +610,8 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         setChrome(visible: !chrome.chromeVisible)
     }
 
-    // MARK: - Auto-hide chrome on page interaction
-
-    private static let learnKey = "cmdBLearnCount"
-    private var cmdBLearnCount: Int {
-        get { UserDefaults.standard.integer(forKey: Self.learnKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.learnKey) }
-    }
-
-    /// Scrolling or clicking the page hides the chrome so it's out of the way.
-    private func handlePageInteraction(_ event: NSEvent) {
-        guard chrome.chromeVisible, event.window === window else { return }
-        // Don't yank the bars away while you're typing an address.
-        if window.firstResponder is NSTextView { return }
-        // Ignore interaction with the chrome itself (dock, top bar).
-        if let hit = window.contentView?.hitTest(event.locationInWindow), isInChrome(hit) { return }
-        setChrome(visible: false)
-        if cmdBLearnCount < 5 { chrome.flashLeaveHint() }
-    }
-
+    /// Walks up from a hit view to tell whether a click landed on the chrome
+    /// (dock / top bar) rather than the page — used by the split-focus monitor.
     private func isInChrome(_ view: NSView) -> Bool {
         var v: NSView? = view
         while let current = v {
@@ -672,6 +713,14 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             focusWebView()
             return
         }
+        if input == "/skills" || input == "/skill" {
+            chrome.helpVisible = false
+            chrome.settingsVisible = false
+            chrome.bookmarksVisible = false
+            chrome.skillsVisible = true
+            focusWebView()
+            return
+        }
         if input == "/tabs" {
             chrome.tabsPanelVisible.toggle()
             focusWebView()
@@ -693,14 +742,15 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
 
         guard let url = resolveURL(input) else { return }
 
+        // Route to the store this destination belongs to (a remembered site's
+        // own container, or a fresh ephemeral tab) rather than loading it into
+        // whatever tab you happened to be on.
+        if tabManager.routeIfNeeded(url: url, from: tab) {
+            focusWebView()
+            return
+        }
         tab.load(url)
         focusWebView()
-
-        // Auto-hide the chrome shortly after navigating, like the original.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self, !self.chrome.findMode else { return }
-            self.setChrome(visible: false)
-        }
     }
 
     /// Turn address-bar text into a URL: explicit address, or a search.
@@ -727,13 +777,19 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         if command == "/remember" {
             RememberedSites.add(domain)
-            // Save this tab's cookies immediately so the login sticks.
-            if AppSettings.shared.isolateTabs {
-                CookieVault.harvest(from: tab.webView.configuration.websiteDataStore)
+            // Move this tab into the site's new persistent container: copy the
+            // current login cookies across, then reload the same page there so
+            // everything from now on (cookies, IndexedDB, localStorage) sticks.
+            if AppSettings.shared.isolateTabs, let url = tab.webView.url {
+                SiteStores.adoptCookies(forHost: domain,
+                                        from: tab.webView.configuration.websiteDataStore) {
+                    [weak self] in self?.tabManager.openRouted(url: url, from: tab)
+                }
             }
-            chrome.showToast("Remembered — \(domain) can now keep you signed in")
+            chrome.showToast("Remembered — \(domain) keeps its login and data from now on")
         } else {
             if RememberedSites.remove(domain) {
+                SiteStores.forget(host: domain)   // delete its container from disk
                 chrome.showToast("Forgotten — \(domain) will be wiped like everything else")
             } else {
                 chrome.showToast("\(domain) wasn't remembered anyway")
@@ -796,18 +852,22 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         chrome.findMode = false
         chrome.aiMode = true
         chrome.aiAnswer = nil
+        chrome.selectedSkill = nil
+        chrome.urlBarFocusToken += 1   // ready to type (or pick a skill)
     }
 
     private func exitAIMode() {
         chrome.aiMode = false
         chrome.aiBusy = false
         chrome.aiAnswer = nil
+        chrome.selectedSkill = nil
     }
 
     private func askAI(_ question: String) {
         guard let tab = tabManager.currentTab else { return }
         chrome.aiBusy = true
         chrome.aiAnswer = ""
+        let skillBody = chrome.selectedSkill?.body
         tab.webView.evaluateJavaScript("document.body.innerText") { [weak self] result, _ in
             guard let self else { return }
             let pageText = (result as? String) ?? ""
@@ -815,12 +875,55 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                 question: question,
                 pageTitle: tab.title,
                 pageText: pageText,
+                skill: skillBody,
                 onUpdate: { [weak self] partial in
                     self?.chrome.aiAnswer = partial
                 },
                 onDone: { [weak self] in
                     self?.chrome.aiBusy = false
                 }
+            )
+        }
+    }
+
+    /// Dismiss whichever AI result is showing (typed /ai or a standing task).
+    private func closeAIDisplay() {
+        chrome.aiMode = false
+        chrome.standingActive = false
+        chrome.aiBusy = false
+        chrome.aiAnswer = nil
+        chrome.selectedSkill = nil
+    }
+
+    // MARK: - Standing (always-on) skills
+
+    /// After a remembered page loads, quietly run its first standing skill and
+    /// show the result card (without taking over the address bar).
+    private func runStandingIfNeeded(_ tab: BrowserTab) {
+        guard tab === tabManager.currentTab,
+              let host = tab.webView.url?.host,
+              RememberedSites.isRemembered(host),
+              let name = RememberedSites.autoSkills(host).first,
+              let skill = chrome.skills.first(where: { $0.name == name }) else { return }
+        // Run at most once per URL, and never stack on top of an open /ai.
+        let urlString = tab.webView.url?.absoluteString ?? ""
+        guard tab.lastStandingURL != urlString, !chrome.aiMode else { return }
+        tab.lastStandingURL = urlString
+
+        chrome.standingActive = true
+        chrome.selectedSkill = skill
+        chrome.aiBusy = true
+        chrome.aiAnswer = ""
+        tab.webView.evaluateJavaScript("document.body.innerText") { [weak self] result, _ in
+            guard let self else { return }
+            let pageText = (result as? String) ?? ""
+            PageAI.ask(
+                question: "",
+                pageTitle: tab.title,
+                pageText: pageText,
+                skill: skill.body,
+                onUpdate: { [weak self] partial in self?.chrome.aiAnswer = partial },
+                onDone: { [weak self] in self?.chrome.aiBusy = false }
             )
         }
     }
@@ -843,7 +946,6 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     // address bar ready to type; pressing again hides it and returns focus
     // to the page.
     @objc func toggleChromeAction(_ sender: Any?) {
-        if cmdBLearnCount < 5 { cmdBLearnCount += 1 }   // learned it → stop reminding
         if chrome.chromeVisible {
             if chrome.findMode { exitFindMode() }
             setChrome(visible: false)

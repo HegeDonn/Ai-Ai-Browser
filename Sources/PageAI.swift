@@ -9,15 +9,18 @@ import FoundationModels
 enum PageAI {
 
     /// Streams the answer via onUpdate (cumulative text), then calls onDone.
+    /// `skill`, when present, is a small set of extra instructions from the
+    /// active skill (see Skills.swift) — injected on top of the base prompt.
     static func ask(question: String,
                     pageTitle: String,
                     pageText: String,
+                    skill: String? = nil,
                     onUpdate: @escaping (String) -> Void,
                     onDone: @escaping () -> Void) {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             askOnDevice(question: question, pageTitle: pageTitle, pageText: pageText,
-                        onUpdate: onUpdate, onDone: onDone)
+                        skill: skill, onUpdate: onUpdate, onDone: onDone)
         } else {
             onUpdate("On-device AI needs macOS 26 or newer.")
             onDone()
@@ -33,6 +36,7 @@ enum PageAI {
     private static func askOnDevice(question: String,
                                     pageTitle: String,
                                     pageText: String,
+                                    skill: String?,
                                     onUpdate: @escaping (String) -> Void,
                                     onDone: @escaping () -> Void) {
         let model = SystemLanguageModel.default
@@ -60,21 +64,26 @@ enum PageAI {
         let clippedText = String(pageText.prefix(12_000))
         let effectiveQuestion = question.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let session = LanguageModelSession(instructions: """
+        var instructionsText = """
             You are Ai-Ai, a small helpful assistant that lives inside a minimalist web browser. \
             The user is looking at a web page; its text is provided. Answer questions about the \
             page concisely — a short paragraph or a few bullet points at most. If no question is \
             given, summarize the page in 2-3 sentences. Always answer in English, regardless of \
             the question's or the page's language.
-            """)
+            """
+        if let skill, !skill.isEmpty {
+            instructionsText += "\n\nThe user picked this skill — follow it exactly:\n\(skill)"
+        }
+        let session = LanguageModelSession(instructions: instructionsText)
 
+        let fallbackTask = skill == nil ? "Summarize this page." : "Apply the skill to this page."
         let prompt = """
             Web page title: \(pageTitle)
 
             Web page text:
             \(clippedText)
 
-            Question: \(effectiveQuestion.isEmpty ? "Summarize this page." : effectiveQuestion)
+            Task: \(effectiveQuestion.isEmpty ? fallbackTask : effectiveQuestion)
             """
 
         Task { @MainActor in

@@ -81,6 +81,14 @@ struct DockView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// The palette colour assigned to a skill (matches its chip).
+    private func skillColor(for skill: Skill) -> Color {
+        if let i = chrome.skills.firstIndex(where: { $0.id == skill.id }) {
+            return pillColors[i % pillColors.count]
+        }
+        return pillColors[0]
+    }
+
     /// Width of the address text at the field's font, plus caret room.
     private func textWidth(_ text: String) -> CGFloat {
         let size = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)])
@@ -96,6 +104,13 @@ struct DockView: View {
             }
 
             HStack(spacing: 6) {
+                // The picked skill rides at the head of the bar as a token.
+                if chrome.aiMode, let skill = chrome.selectedSkill {
+                    SelectedSkillToken(name: skill.name, color: skillColor(for: skill)) {
+                        withAnimation(.easeOut(duration: 0.2)) { chrome.selectedSkill = nil }
+                        chrome.urlBarFocusToken += 1
+                    }
+                }
                 // ONE field whose width changes — putting it inside the
                 // if/else would give it two SwiftUI identities, and the
                 // field would be torn down (losing focus and clearing the
@@ -122,6 +137,14 @@ struct DockView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .background(Capsule().fill(Palette.inset))
+            .overlay(alignment: .trailing) {
+                // The AI invite sits in the bar's empty space; it steps aside
+                // while you're typing a URL or already in AI mode.
+                if !chrome.aiMode, !chrome.urlBarEditing, chrome.pathSuggestions.isEmpty {
+                    AIInvite { chrome.actions.enterAI() }
+                        .padding(.trailing, 8)
+                }
+            }
             .layoutPriority(1)
 
             // Pills and the /tabs slit show the same thing — never both.
@@ -141,7 +164,7 @@ struct DockView: View {
                              lineWidth: 1.5)
         )
         .padding(.horizontal, 18)
-        .padding(.bottom, 14)
+        .padding(.bottom, 24)   // leaves room for the grabber handle below
         .offset(y: chrome.chromeVisible ? 0 : 120)
         .animation(.easeOut(duration: 0.28), value: chrome.chromeVisible)
         .onChange(of: chrome.aiMode) { _, on in
@@ -153,6 +176,28 @@ struct DockView: View {
                 withAnimation(.easeOut(duration: 0.3)) { glowPulse = false }
             }
         }
+    }
+}
+
+/// The always-visible pull handle beneath the address bar. Click to slide the
+/// chrome down out of the way; click again to bring it back. The bar no longer
+/// auto-hides — this little grabber is the one, visible way to tuck it away.
+struct GrabberHandle: View {
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: toggle) {
+            RoundedRectangle(cornerRadius: 2.5)
+                .fill(Color.white.opacity(hovering ? 0.95 : 0.75))
+                .frame(width: 34, height: 4)
+                .frame(width: 54, height: 15)
+                .aiaiGlass(Capsule(), tint: 0.4)
+                .frame(width: 84, height: 22)   // generous, forgiving hit area
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -183,6 +228,320 @@ struct MascotBadge: View {
     }
 }
 
+/// The gentle "activate me" invite that lives in the empty right end of the
+/// address bar. Tapping it opens AI mode + the skills palette.
+struct AIInvite: View {
+    let tap: () -> Void
+    @State private var pulse = false
+
+    var body: some View {
+        Button(action: tap) {
+            HStack(spacing: 5) {
+                if let mascot = mascotNSImage {
+                    Image(nsImage: mascot).resizable().scaledToFit().frame(width: 16, height: 16)
+                }
+                Text("AI ready")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.85))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Palette.accent.opacity(pulse ? 0.42 : 0.24)))
+        }
+        .buttonStyle(.plain)
+        .help("Ready-made AI skills live here — activate me")
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+/// Bottom-anchored wrapper so the palette floats just above the dock inside its
+/// full-bounds interactive host.
+struct SkillPaletteHost: View {
+    @ObservedObject var chrome: ChromeModel
+
+    var body: some View {
+        VStack {
+            Spacer()
+            SkillPaletteView(chrome: chrome)
+                .padding(.bottom, 10)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The skills palette shown above the dock while in AI mode: pick a chip, then
+/// type a task (or just press ↵ to run the skill on this page).
+struct SkillPaletteView: View {
+    @ObservedObject var chrome: ChromeModel
+
+    var body: some View {
+        Group {
+            if chrome.selectedSkill == nil {
+                pickGrid
+            } else {
+                actionStrip
+            }
+        }
+        .padding(16)
+        .frame(width: 560)
+        .aiaiGlass(RoundedRectangle(cornerRadius: 18), tint: 0.6)
+        .transition(.opacity)
+    }
+
+    // Picking: the grid of skill chips.
+    private var pickGrid: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("skills")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.5))
+                Spacer()
+                Button("manage") { chrome.actions.openSkills() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundColor(.white.opacity(0.5))
+            }
+            if chrome.skills.isEmpty {
+                Text("No skills yet — “manage” to add one.")
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.5))
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8, alignment: .leading)],
+                          alignment: .leading, spacing: 8) {
+                    ForEach(Array(chrome.skills.enumerated()), id: \.element.id) { index, skill in
+                        SkillChip(skill: skill,
+                                  color: pillColors[index % pillColors.count],
+                                  selected: false) {
+                            // Pick → the skill jumps into the bar as a token and
+                            // the palette becomes the run/always strip.
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                chrome.selectedSkill = skill
+                            }
+                            chrome.urlBarFocusToken += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Picked: run once, or (on a remembered site) keep it always-on.
+    private var actionStrip: some View {
+        let remembered = RememberedSites.isRemembered(chrome.currentHost)
+        let alwaysOn = chrome.selectedSkill.map {
+            RememberedSites.isAutoSkill(chrome.currentHost, skill: $0.name)
+        } ?? false
+        return HStack(spacing: 10) {
+            Text("↵ to run")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(.white.opacity(0.55))
+            Spacer()
+            Button("view") { chrome.actions.openSkills() }
+                .buttonStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.55))
+            if remembered {
+                Button {
+                    guard let skill = chrome.selectedSkill else { return }
+                    RememberedSites.setAutoSkill(chrome.currentHost, skill: skill.name, on: !alwaysOn)
+                    chrome.alwaysTick += 1
+                    chrome.showToast(alwaysOn
+                        ? "\(skill.name) is no longer always-on here"
+                        : "Always on — Ai-Ai runs \(skill.name) on \(chrome.currentHost) each visit")
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: alwaysOn ? "pin.fill" : "pin")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(alwaysOn ? "always on ✓" : "always on this site")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundColor(alwaysOn ? .black.opacity(0.85) : .white.opacity(0.9))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Capsule().fill(alwaysOn ? Palette.accent : Color.white.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+/// The picked skill, shown as a solid token at the head of the address bar.
+/// Tapping the ✕ deselects it and brings the palette back.
+struct SelectedSkillToken: View {
+    let name: String
+    let color: Color
+    let clear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(name)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.black.opacity(0.85))
+                .lineLimit(1)
+            Image(systemName: "xmark")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundColor(.black.opacity(0.55))
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 7)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(color))
+        .contentShape(Capsule())
+        .onTapGesture(perform: clear)
+        .transition(.scale.combined(with: .opacity))
+    }
+}
+
+struct SkillChip: View {
+    let skill: Skill
+    let color: Color
+    let selected: Bool
+    let tap: () -> Void
+
+    var body: some View {
+        Text(skill.name)
+            .font(.system(size: 12, weight: .medium))
+            .lineLimit(1)
+            .foregroundColor(selected ? .black.opacity(0.85) : color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Capsule().fill(selected ? color : color.opacity(0.22)))
+            .contentShape(Capsule())
+            .onTapGesture(perform: tap)
+            .help(skill.when)
+    }
+}
+
+/// The /skills manager: see, edit, add and delete skills. Skills are plain
+/// .md files, so this is really just a friendly editor for that folder.
+struct SkillsSettingsView: View {
+    @ObservedObject var chrome: ChromeModel
+    @State private var editing: Skill?
+    @State private var isNew = false
+    @State private var draftName = ""
+    @State private var draftWhen = ""
+    @State private var draftBody = ""
+
+    var body: some View {
+        VStack {
+            Spacer()
+            Group {
+                if isNew || editing != nil { editor } else { list }
+            }
+            .frame(width: 540)
+            .aiaiGlass(RoundedRectangle(cornerRadius: 20), tint: 0.65)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Skills").font(.system(size: 16, weight: .bold)).foregroundColor(.white)
+                Spacer()
+                Button { startNew() } label: {
+                    Label("new", systemImage: "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.9))
+                }.buttonStyle(.plain)
+            }
+            if chrome.skills.isEmpty {
+                Text("No skills yet — “new” to add one.")
+                    .font(.system(size: 13)).foregroundColor(.white.opacity(0.5))
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(chrome.skills) { skill in row(skill) }
+                    }
+                }.frame(maxHeight: 360)
+            }
+            Text("stored as .md in Application Support ▸ Ai-Ai ▸ skills · esc to close")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.white.opacity(0.3))
+        }
+        .padding(20)
+    }
+
+    private func row(_ skill: Skill) -> some View {
+        Button { startEdit(skill) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(skill.name).font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                if !skill.when.isEmpty {
+                    Text(skill.when).font(.system(size: 11)).foregroundColor(.white.opacity(0.5)).lineLimit(1)
+                }
+                Text(skill.body).font(.system(size: 11)).foregroundColor(.white.opacity(0.4)).lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+        }.buttonStyle(.plain)
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(isNew ? "New skill" : "Edit skill")
+                .font(.system(size: 16, weight: .bold)).foregroundColor(.white)
+            field("name", $draftName)
+            field("when to use…", $draftWhen)
+            Text("instructions")
+                .font(.system(size: 10, weight: .semibold)).foregroundColor(.white.opacity(0.4))
+            TextEditor(text: $draftBody)
+                .font(.system(size: 12))
+                .foregroundColor(.white)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .frame(height: 150)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
+            HStack(spacing: 12) {
+                Button("Save") { saveDraft() }
+                    .buttonStyle(.plain).font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.black.opacity(0.85))
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(Capsule().fill(Palette.accent))
+                if !isNew, let editing {
+                    Button("Delete") {
+                        chrome.skills = Skills.delete(editing)
+                        resetEditor()
+                    }.buttonStyle(.plain).font(.system(size: 12)).foregroundColor(.red.opacity(0.8))
+                }
+                Spacer()
+                Button("Cancel") { resetEditor() }
+                    .buttonStyle(.plain).font(.system(size: 12)).foregroundColor(.white.opacity(0.5))
+            }
+        }
+        .padding(20)
+    }
+
+    private func field(_ placeholder: String, _ text: Binding<String>) -> some View {
+        TextField(placeholder, text: text)
+            .textFieldStyle(.plain).font(.system(size: 13)).foregroundColor(.white)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
+    }
+
+    private func startNew() {
+        isNew = true; editing = nil
+        draftName = ""; draftWhen = ""; draftBody = ""
+    }
+    private func startEdit(_ s: Skill) {
+        editing = s; isNew = false
+        draftName = s.name; draftWhen = s.when; draftBody = s.body
+    }
+    private func resetEditor() { editing = nil; isNew = false }
+    private func saveDraft() {
+        let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        chrome.skills = Skills.upsert(name: name, when: draftWhen, body: draftBody, replacing: editing)
+        resetEditor()
+    }
+}
+
 struct NavButtons: View {
     @ObservedObject var tab: BrowserTab
     @ObservedObject var chrome: ChromeModel
@@ -200,11 +559,13 @@ struct NavButtons: View {
 }
 
 /// Dr. Mario colourway for the path pills — red, yellow, blue, green.
+// Dr. Mario hues, but kept high-luminance so the label text stays legible
+// against the gray glass bar (the earlier deep red washed out).
 let pillColors: [Color] = [
-    Color(red: 1.00, green: 0.45, blue: 0.42),
-    Color(red: 1.00, green: 0.84, blue: 0.30),
-    Color(red: 0.38, green: 0.62, blue: 1.00),
-    Color(red: 0.45, green: 0.82, blue: 0.50),
+    Color(red: 1.00, green: 0.58, blue: 0.55),
+    Color(red: 1.00, green: 0.84, blue: 0.34),
+    Color(red: 0.55, green: 0.75, blue: 1.00),
+    Color(red: 0.55, green: 0.90, blue: 0.60),
 ]
 
 /// A bookmarked destination shown right after the address text, labelled
@@ -222,7 +583,7 @@ struct SuggestionPill: View {
             .foregroundColor(selected ? .black.opacity(0.8) : color)
             .padding(.horizontal, 9)
             .padding(.vertical, 3)
-            .background(Capsule().fill(selected ? color : color.opacity(0.16)))
+            .background(Capsule().fill(selected ? color : color.opacity(0.22)))
             .contentShape(Capsule())
             .onTapGesture(perform: action)
     }
@@ -440,7 +801,11 @@ struct OverlayView: View {
                         .transition(.opacity)
                 }
             }
-            if chrome.aiMode && (chrome.aiBusy || !(chrome.aiAnswer ?? "").isEmpty) {
+            // The answer card is display-only, so it's fine in this pass-through
+            // overlay (typed /ai and standing always-on tasks share it). The
+            // interactive palette lives in its own host.
+            if (chrome.aiMode || chrome.standingActive)
+                && (chrome.aiBusy || !(chrome.aiAnswer ?? "").isEmpty) {
                 VStack {
                     Spacer()
                     AIPanel(chrome: chrome)
@@ -947,9 +1312,16 @@ struct AIPanel: View {
                     Image(nsImage: image).resizable().scaledToFit()
                         .frame(width: 22, height: 22)
                 }
-                Text("Ai-Ai")
+                Text(chrome.selectedSkill?.name ?? "Ai-Ai")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(.white)
+                if chrome.standingActive {
+                    Text("always-on")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.black.opacity(0.7))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Palette.accent.opacity(0.8)))
+                }
                 if chrome.aiBusy {
                     Text("thinking…")
                         .font(.system(size: 12))

@@ -7,6 +7,24 @@ import WebKit
 struct SiteRecord: Codable {
     var host: String
     var allowPopups = false
+    /// Names of skills that run automatically each time this site loads.
+    var autoSkills: [String] = []
+
+    enum CodingKeys: String, CodingKey { case host, allowPopups, autoSkills }
+
+    init(host: String, allowPopups: Bool = false, autoSkills: [String] = []) {
+        self.host = host
+        self.allowPopups = allowPopups
+        self.autoSkills = autoSkills
+    }
+
+    // Tolerate older records saved before autoSkills / allowPopups existed.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        host = try c.decode(String.self, forKey: .host)
+        allowPopups = (try? c.decode(Bool.self, forKey: .allowPopups)) ?? false
+        autoSkills = (try? c.decode([String].self, forKey: .autoSkills)) ?? []
+    }
 }
 
 enum RememberedSites {
@@ -62,6 +80,14 @@ enum RememberedSites {
         records.contains { related($0.host, host) }
     }
 
+    /// The stored record host that owns `host` (exact or subdomain), or nil —
+    /// so every subdomain maps to one canonical container.
+    static func match(_ host: String?) -> String? {
+        guard let host, !host.isEmpty else { return nil }
+        let h = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return records.first { related($0.host, h) }?.host
+    }
+
     // Per-site pop-up permission — remembering a site does NOT grant it.
     static func allowsPopups(_ host: String) -> Bool {
         records.contains { related($0.host, host) && $0.allowPopups }
@@ -71,6 +97,28 @@ enum RememberedSites {
         var items = records
         guard let index = items.firstIndex(where: { related($0.host, host) }) else { return }
         items[index].allowPopups = allowed
+        save(items)
+    }
+
+    // Standing tasks — skills that auto-run on this remembered site.
+    static func autoSkills(_ host: String) -> [String] {
+        records.first { related($0.host, host) }?.autoSkills ?? []
+    }
+
+    static func isAutoSkill(_ host: String, skill: String) -> Bool {
+        autoSkills(host).contains(skill)
+    }
+
+    static func setAutoSkill(_ host: String, skill: String, on: Bool) {
+        var items = records
+        guard let index = items.firstIndex(where: { related($0.host, host) }) else { return }
+        var list = items[index].autoSkills
+        if on {
+            if !list.contains(skill) { list.append(skill) }
+        } else {
+            list.removeAll { $0 == skill }
+        }
+        items[index].autoSkills = list
         save(items)
     }
 

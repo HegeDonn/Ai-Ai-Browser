@@ -53,8 +53,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
                 self?.title = wv.title ?? ""
             },
             webView.observe(\.url) { [weak self] wv, _ in
-                self?.urlString = wv.url?.absoluteString ?? ""
-                self?.manager?.sessionChanged()
+                guard let self else { return }
+                self.urlString = wv.url?.absoluteString ?? ""
+                self.manager?.sessionChanged()
+                if self.manager?.currentTab === self {
+                    self.manager?.chrome?.currentHost = wv.url?.host ?? ""
+                }
                 // Ai-Ai Player experiment: YouTube swaps videos via pushState
                 // (no full navigation), so also watch URL changes.
                 AiAiPlayer.spaNavigated(to: wv.url, in: wv)
@@ -77,6 +81,17 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// True once the tab is pointed at a real page (even before it finishes
     /// loading). An empty frame is one with no content.
     var hasContent = false
+
+    /// The remembered site this tab is "sealed" to, if any. A tab opened for a
+    /// remembered site lives in that site's persistent container; nil means a
+    /// free-roaming ephemeral tab. Navigating to a host outside this container
+    /// re-routes to a fresh tab (see TabManager.openRouted) so a logged-in
+    /// site's cookies never follow you elsewhere.
+    var containerHost: String?
+
+    /// The last URL a standing (always-on) skill ran for — so it fires once per
+    /// page, not on every minor navigation.
+    var lastStandingURL: String?
 
     func load(_ url: URL) {
         hasContent = true
@@ -223,6 +238,21 @@ extension BrowserTab: WKNavigationDelegate {
             decisionHandler(.cancel)
             return
         }
+        // Remembered site = sealed room: a link you *click* to a different
+        // site's container opens fresh instead of loading inside this one, so a
+        // logged-in site's cookies can't ride along to wherever you go next.
+        // (Only user-clicked links — programmatic redirects stay in place so
+        // logins and OAuth hops don't break.)
+        if AppSettings.shared.isolateTabs,
+           navigationAction.navigationType == .linkActivated,
+           navigationAction.targetFrame?.isMainFrame == true,
+           let url = navigationAction.request.url,
+           let manager,
+           SiteStores.canonicalRememberedHost(for: url.host) != containerHost {
+            decisionHandler(.cancel)
+            DispatchQueue.main.async { manager.openRouted(url: url, from: self) }
+            return
+        }
         decisionHandler(.allow)
     }
 
@@ -240,14 +270,11 @@ extension BrowserTab: WKNavigationDelegate {
         download.delegate = self
     }
 
+    // Remembered-site data now lives in a persistent per-site container
+    // (SiteStores), so there's nothing to harvest on didFinish. It's just where
+    // a remembered site's standing (always-on) skill gets a chance to run.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        // Save fresh remembered-site cookies (e.g. after a login) back to
-        // the vault so other tabs and future launches get them.
-        guard AppSettings.shared.isolateTabs, let host = webView.url?.host else { return }
-        let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        if RememberedSites.isRemembered(domain) {
-            CookieVault.harvest(from: webView.configuration.websiteDataStore)
-        }
+        manager?.onPageLoaded?(self)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

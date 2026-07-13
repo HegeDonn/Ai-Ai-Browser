@@ -8,6 +8,7 @@ final class ChromeModel: ObservableObject {
     @Published var helpVisible = false
     @Published var settingsVisible = false
     @Published var bookmarksVisible = false
+    @Published var skillsVisible = false
     @Published var tabsPanelVisible = false
     @Published var splitActive = false
     @Published var findMode = false
@@ -20,6 +21,21 @@ final class ChromeModel: ObservableObject {
     @Published var aiMode = false
     @Published var aiAnswer: String?
     @Published var aiBusy = false
+
+    // Skills palette: the library of user skills, and whichever is picked for
+    // the next run. Empty selection = plain ask-the-page.
+    @Published var skills: [Skill] = []
+    @Published var selectedSkill: Skill?
+    /// The current page's host, and a bump to re-read standing-task state —
+    /// so the palette knows whether to offer "always on this site".
+    @Published var currentHost = ""
+    @Published var alwaysTick = 0
+    /// A standing (always-on) skill is showing its result, outside /ai mode.
+    @Published var standingActive = false
+
+    // True while the URL field is being edited — hides the AI invite so it
+    // never sits on top of a URL you're typing.
+    @Published var urlBarEditing = false
 
     // Path suggestion pills: when the typed/completed text is a known root
     // ("yle.fi"), deeper bookmarked paths ("/news") appear as pills beside
@@ -46,6 +62,9 @@ final class ChromeModel: ObservableObject {
         var exitAI: () -> Void = {}
         var askAI: (String) -> Void = { _ in }
         var raiseWindow: () -> Void = {}
+        var reloadSkills: () -> Void = {}
+        var openSkills: () -> Void = {}
+        var closeAI: () -> Void = {}
     }
     var actions = Actions()
 

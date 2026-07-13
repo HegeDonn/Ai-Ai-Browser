@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Private by default: wipe all site data except "/remember"ed sites.
         // Runs at launch (reliable even after a crash) and again at quit.
         RememberedSites.purgeForgottenData()
+        // Delete any leftover per-site container whose site is no longer mapped.
+        SiteStores.purgeOrphans()
 
         let controller = BrowserWindowController()
         self.controller = controller
@@ -31,12 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         controller?.tabManager.saveSession()
-        // Save remembered-site logins from isolated tabs, then purge the rest.
-        if AppSettings.shared.isolateTabs, let tabs = controller?.tabManager.tabs {
-            for tab in tabs {
-                CookieVault.harvest(from: tab.webView.configuration.websiteDataStore)
-            }
-        }
+        // Remembered sites persist in their own containers automatically; just
+        // wipe everything that isn't remembered from the default store.
         RememberedSites.purgeForgottenData()
     }
 
