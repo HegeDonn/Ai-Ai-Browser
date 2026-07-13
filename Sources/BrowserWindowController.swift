@@ -85,7 +85,11 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
 
         tabManager.chrome = chrome
         chrome.skills = Skills.load()
-        tabManager.onPageLoaded = { [weak self] tab in self?.runStandingIfNeeded(tab) }
+        chrome.aiAvailable = PageAI.isAvailable
+        tabManager.onPageLoaded = { [weak self] tab in
+            self?.runStandingIfNeeded(tab)
+            if tab === self?.tabManager.currentTab { self?.refreshAIState() }
+        }
         if !tabManager.restoreSession() {
             tabManager.newTab()
         }
@@ -505,7 +509,10 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                 self?.exitAIMode()
                 self?.chrome.skillsVisible = true
             },
-            closeAI: { [weak self] in self?.closeAIDisplay() }
+            closeAI: { [weak self] in self?.closeAIDisplay() },
+            retryAI: { [weak self] in self?.retryAISanitized() },
+            openStanding: { [weak self] in self?.openStandingResult() },
+            openPaused: { [weak self] in self?.openStandingBlock() }
         )
     }
 
@@ -522,6 +529,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.chrome.currentHost = self.tabManager.currentTab?.webView.url?.host ?? ""
+                self.refreshAIState()
                 if self.splitActive { self.syncSplitToCurrent() } else { self.showCurrentTab() }
             }
             .store(in: &cancellables)
@@ -541,13 +549,13 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visible in self?.setTabsWindow(visible: visible) }
             .store(in: &cancellables)
-        // The palette shows in AI mode until a run starts — as the grid while
-        // picking, then the compact action strip once a skill is chosen.
-        Publishers.CombineLatest3(chrome.$aiMode, chrome.$aiBusy, chrome.$aiAnswer)
+        // The palette host now holds every AI surface (palette, answer card,
+        // standing peek, guardrail retry), so it's shown whenever any of them
+        // is active — and it catches clicks the whole time.
+        Publishers.CombineLatest3(chrome.$aiMode, chrome.$standingActive, chrome.$aiGuardrail)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] mode, busy, answer in
-                let picking = mode && !busy && (answer ?? "").isEmpty
-                self?.paletteHost?.isHidden = !picking
+            .sink { [weak self] mode, standing, guardrail in
+                self?.paletteHost?.isHidden = !(mode || standing || guardrail)
             }
             .store(in: &cancellables)
         AppSettings.shared.onChange = { [weak self] in
@@ -860,30 +868,69 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         chrome.aiMode = false
         chrome.aiBusy = false
         chrome.aiAnswer = nil
+        chrome.aiGuardrail = false
         chrome.selectedSkill = nil
     }
 
+    /// The last request, kept so a guardrail block can be retried with the
+    /// page text cleaned up.
+    private struct AIRequest {
+        let title: String
+        let question: String
+        let skill: String?
+        var pageText: String
+        let standing: Bool
+    }
+    private var lastAIRequest: AIRequest?
+
     private func askAI(_ question: String) {
         guard let tab = tabManager.currentTab else { return }
+        let skillBody = chrome.selectedSkill?.body
+        let title = tab.title
+        tab.webView.evaluateJavaScript("document.body.innerText") { [weak self] result, _ in
+            let pageText = (result as? String) ?? ""
+            self?.runAI(AIRequest(title: title, question: question,
+                                  skill: skillBody, pageText: pageText, standing: false))
+        }
+    }
+
+    /// Run (or re-run) a request and stream it into the answer card.
+    private func runAI(_ request: AIRequest) {
+        lastAIRequest = request
+        chrome.aiGuardrail = false
         chrome.aiBusy = true
         chrome.aiAnswer = ""
-        let skillBody = chrome.selectedSkill?.body
-        tab.webView.evaluateJavaScript("document.body.innerText") { [weak self] result, _ in
-            guard let self else { return }
-            let pageText = (result as? String) ?? ""
-            PageAI.ask(
-                question: question,
-                pageTitle: tab.title,
-                pageText: pageText,
-                skill: skillBody,
-                onUpdate: { [weak self] partial in
-                    self?.chrome.aiAnswer = partial
-                },
-                onDone: { [weak self] in
-                    self?.chrome.aiBusy = false
+        if request.standing { chrome.standingActive = true } else { chrome.aiMode = true }
+        PageAI.ask(
+            question: request.question,
+            pageTitle: request.title,
+            pageText: request.pageText,
+            skill: request.skill,
+            onUpdate: { [weak self] partial in self?.chrome.aiAnswer = partial },
+            onDone: { [weak self] result in
+                guard let self else { return }
+                self.chrome.aiBusy = false
+                if result == .guardrail {
+                    self.chrome.aiAnswer = nil
+                    self.chrome.aiGuardrail = true
                 }
-            )
+            }
+        )
+    }
+
+    /// The experiment: mask the words Apple's guardrail likely tripped on and
+    /// try the same request again.
+    private func retryAISanitized() {
+        guard var request = lastAIRequest else { return }
+        let (cleaned, removed) = SafeText.mask(request.pageText)
+        request.pageText = cleaned
+        if removed.isEmpty {
+            chrome.showToast("Found no obvious trigger words to remove")
+        } else {
+            chrome.showToast("Retrying without: " + removed.prefix(6).joined(separator: ", ")
+                             + (removed.count > 6 ? "…" : ""))
         }
+        runAI(request)
     }
 
     /// Dismiss whichever AI result is showing (typed /ai or a standing task).
@@ -892,39 +939,112 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         chrome.standingActive = false
         chrome.aiBusy = false
         chrome.aiAnswer = nil
+        chrome.aiGuardrail = false
         chrome.selectedSkill = nil
     }
 
     // MARK: - Standing (always-on) skills
 
-    /// After a remembered page loads, quietly run its first standing skill and
-    /// show the result card (without taking over the address bar).
+    /// After a remembered page loads, quietly run its first standing skill in
+    /// the background and stash the result. The address-bar chip then lights up
+    /// as "<skill> ready" — no card pops on its own (the "quiet peek").
     private func runStandingIfNeeded(_ tab: BrowserTab) {
-        guard tab === tabManager.currentTab,
-              let host = tab.webView.url?.host,
+        // A new page starts clean, so the chip never carries a previous page's
+        // "ready"/"paused" across a same-tab navigation. Done for every load,
+        // before the remembered-site check — that early-return was the bug that
+        // left "AI paused" showing on unrelated pages.
+        let urlString = tab.webView.url?.absoluteString ?? ""
+        guard tab.lastStandingURL != urlString else { return }   // already handled
+        tab.lastStandingURL = urlString
+        tab.standingResult = nil
+        tab.standingSkill = nil
+        tab.standingBlocked = false
+
+        guard let host = tab.webView.url?.host,
               RememberedSites.isRemembered(host),
               let name = RememberedSites.autoSkills(host).first,
               let skill = chrome.skills.first(where: { $0.name == name }) else { return }
-        // Run at most once per URL, and never stack on top of an open /ai.
-        let urlString = tab.webView.url?.absoluteString ?? ""
-        guard tab.lastStandingURL != urlString, !chrome.aiMode else { return }
-        tab.lastStandingURL = urlString
 
-        chrome.standingActive = true
-        chrome.selectedSkill = skill
-        chrome.aiBusy = true
-        chrome.aiAnswer = ""
+        let title = tab.title
         tab.webView.evaluateJavaScript("document.body.innerText") { [weak self] result, _ in
             guard let self else { return }
             let pageText = (result as? String) ?? ""
+            var accumulated = ""
             PageAI.ask(
-                question: "",
-                pageTitle: tab.title,
-                pageText: pageText,
-                skill: skill.body,
-                onUpdate: { [weak self] partial in self?.chrome.aiAnswer = partial },
-                onDone: { [weak self] in self?.chrome.aiBusy = false }
+                question: "", pageTitle: title, pageText: pageText, skill: skill.body,
+                onUpdate: { partial in accumulated = partial },
+                onDone: { [weak self] outcome in
+                    guard let self else { return }
+                    let current = self.tabManager.currentTab === tab
+                    switch outcome {
+                    case .finished where !accumulated.isEmpty:
+                        tab.standingResult = accumulated
+                        tab.standingSkill = skill.name
+                        if current {
+                            self.chrome.standingReady = true
+                            self.chrome.standingSkillName = skill.name
+                        }
+                    case .guardrail:
+                        // Blocked in the background — surface it as "AI paused",
+                        // and keep the request so a retry can be offered.
+                        tab.standingBlocked = true
+                        tab.standingSkill = skill.name
+                        self.lastAIRequest = AIRequest(title: title, question: "",
+                                                       skill: skill.body, pageText: pageText,
+                                                       standing: true)
+                        if current {
+                            self.chrome.standingPaused = true
+                            self.chrome.standingSkillName = skill.name
+                        }
+                    default:
+                        break
+                    }
+                }
             )
+        }
+    }
+
+    /// The chip's "AI paused" was clicked — show the guardrail explanation and
+    /// retry for the blocked background run.
+    private func openStandingBlock() {
+        guard let tab = tabManager.currentTab, tab.standingBlocked else { return }
+        tab.standingBlocked = false
+        chrome.standingPaused = false
+        chrome.standingSkillName = tab.standingSkill ?? ""
+        chrome.selectedSkill = nil
+        chrome.standingActive = true
+        chrome.aiBusy = false
+        chrome.aiAnswer = nil
+        chrome.aiGuardrail = true   // shows the retry panel
+    }
+
+    /// Open the background standing result the chip is advertising.
+    private func openStandingResult() {
+        guard let tab = tabManager.currentTab, let result = tab.standingResult else { return }
+        chrome.selectedSkill = nil
+        chrome.standingSkillName = tab.standingSkill ?? ""
+        chrome.aiGuardrail = false
+        chrome.aiBusy = false
+        chrome.aiAnswer = result
+        chrome.standingActive = true
+        chrome.standingReady = false
+    }
+
+    /// Recompute what the address-bar AI chip should say for the current tab.
+    private func refreshAIState() {
+        let tab = tabManager.currentTab
+        chrome.aiAvailable = PageAI.isAvailable
+        chrome.standingReady = tab?.standingResult != nil
+        chrome.standingPaused = tab?.standingBlocked ?? false
+        chrome.standingSkillName = tab?.standingSkill ?? ""
+        guard let tab else { chrome.pageAIUsable = false; return }
+        // Cheap gate, no inference: hide the chip on empty pages, and on pages
+        // in a language the model can't handle (Finnish → the Yle "not
+        // supported" case). Both checks are free.
+        tab.webView.evaluateJavaScript("document.body.innerText.slice(0, 1500)") { [weak self] value, _ in
+            guard let self, self.tabManager.currentTab === tab else { return }
+            let text = (value as? String) ?? ""
+            self.chrome.pageAIUsable = text.count > 200 && PageAI.languageSupported(text)
         }
     }
 

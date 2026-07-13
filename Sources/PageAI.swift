@@ -1,33 +1,87 @@
 import Foundation
+import NaturalLanguage
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
+
+/// How an AI request ended, so the caller can react (e.g. offer a retry when
+/// Apple's safety guardrail blocks the page).
+enum PageAIResult {
+    case finished          // streamed an answer (or a plain error message)
+    case guardrail         // Apple's on-device safety filter refused
+}
 
 /// Ask-the-page AI backed by Apple's on-device model (FoundationModels,
 /// macOS 26+). No API key, no network — the model runs on the Neural Engine.
 /// Requires Apple Intelligence to be enabled in System Settings.
 enum PageAI {
 
-    /// Streams the answer via onUpdate (cumulative text), then calls onDone.
-    /// `skill`, when present, is a small set of extra instructions from the
-    /// active skill (see Skills.swift) — injected on top of the base prompt.
+    /// Fallback only — used if the model can't tell us its languages. The live
+    /// list below is authoritative.
+    static let fallbackSupportedLanguages: Set<String> = [
+        "en", "fr", "de", "it", "es", "pt", "ja", "ko", "zh",
+        "da", "nl", "nb", "no", "sv", "tr", "vi",
+    ]
+
+    /// The languages the on-device model *actually* supports right now, queried
+    /// from the model — so when Apple ships an update that adds a language, we
+    /// pick it up automatically instead of assuming from a stale list.
+    static var supportedLanguageCodes: Set<String> {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            let codes = SystemLanguageModel.default.supportedLanguages
+                .compactMap { $0.languageCode?.identifier }
+            if !codes.isEmpty { return Set(codes) }
+        }
+        #endif
+        return fallbackSupportedLanguages
+    }
+
+    /// A super-light, no-inference check that the page is in a language the
+    /// model can handle. `NLLanguageRecognizer` runs in microseconds.
+    static func languageSupported(_ text: String) -> Bool {
+        guard text.count > 40 else { return true }   // too short to judge — allow
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        guard let language = recognizer.dominantLanguage else { return true }
+        let code = String(language.rawValue.prefix(2))
+        return supportedLanguageCodes.contains(code)
+    }
+
+    /// Whether the on-device model is usable right now (Apple Intelligence on,
+    /// device eligible, model downloaded). Cheap — no inference.
+    static var isAvailable: Bool {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            if case .available = SystemLanguageModel.default.availability { return true }
+            return false
+        }
+        return false
+        #else
+        return false
+        #endif
+    }
+
+    /// Streams the answer via onUpdate (cumulative text), then calls onDone
+    /// with how it ended. `skill`, when present, is a small set of extra
+    /// instructions from the active skill (see Skills.swift).
     static func ask(question: String,
                     pageTitle: String,
                     pageText: String,
                     skill: String? = nil,
                     onUpdate: @escaping (String) -> Void,
-                    onDone: @escaping () -> Void) {
+                    onDone: @escaping (PageAIResult) -> Void) {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             askOnDevice(question: question, pageTitle: pageTitle, pageText: pageText,
                         skill: skill, onUpdate: onUpdate, onDone: onDone)
         } else {
             onUpdate("On-device AI needs macOS 26 or newer.")
-            onDone()
+            onDone(.finished)
         }
         #else
         onUpdate("This build was compiled without FoundationModels support.")
-        onDone()
+        onDone(.finished)
         #endif
     }
 
@@ -38,7 +92,7 @@ enum PageAI {
                                     pageText: String,
                                     skill: String?,
                                     onUpdate: @escaping (String) -> Void,
-                                    onDone: @escaping () -> Void) {
+                                    onDone: @escaping (PageAIResult) -> Void) {
         let model = SystemLanguageModel.default
         guard case .available = model.availability else {
             var message = "On-device AI is unavailable right now."
@@ -55,7 +109,7 @@ enum PageAI {
                 }
             }
             onUpdate(message)
-            onDone()
+            onDone(.finished)
             return
         }
 
@@ -92,11 +146,28 @@ enum PageAI {
                 for try await partial in stream {
                     onUpdate(partial.content)
                 }
+                onDone(.finished)
             } catch {
+                // Apple's safety guardrail (fires on input or output) — surface
+                // it distinctly so the caller can offer a cleaned-up retry.
+                if isGuardrail(error) {
+                    onDone(.guardrail)
+                    return
+                }
                 onUpdate("The on-device model hit an error: \(error.localizedDescription)")
+                onDone(.finished)
             }
-            onDone()
         }
+    }
+
+    @available(macOS 26.0, *)
+    private static func isGuardrail(_ error: Error) -> Bool {
+        if let gen = error as? LanguageModelSession.GenerationError,
+           case .guardrailViolation = gen {
+            return true
+        }
+        // Belt and suspenders: match the message if the type check misses.
+        return error.localizedDescription.lowercased().contains("unsafe")
     }
     #endif
 }

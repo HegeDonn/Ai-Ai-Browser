@@ -109,6 +109,13 @@ enum RememberedSites {
         autoSkills(host).contains(skill)
     }
 
+    /// Every remembered site that has at least one always-on skill.
+    static func standingTasks() -> [(host: String, skills: [String])] {
+        records.filter { !$0.autoSkills.isEmpty }
+            .sorted { $0.host < $1.host }
+            .map { ($0.host, $0.autoSkills) }
+    }
+
     static func setAutoSkill(_ host: String, skill: String, on: Bool) {
         var items = records
         guard let index = items.firstIndex(where: { related($0.host, host) }) else { return }

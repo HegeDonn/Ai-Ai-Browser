@@ -21,6 +21,8 @@ final class ChromeModel: ObservableObject {
     @Published var aiMode = false
     @Published var aiAnswer: String?
     @Published var aiBusy = false
+    /// Apple's safety guardrail blocked the last request — offer a retry.
+    @Published var aiGuardrail = false
 
     // Skills palette: the library of user skills, and whichever is picked for
     // the next run. Empty selection = plain ask-the-page.
@@ -32,6 +34,14 @@ final class ChromeModel: ObservableObject {
     @Published var alwaysTick = 0
     /// A standing (always-on) skill is showing its result, outside /ai mode.
     @Published var standingActive = false
+    /// Drives the address-bar AI chip: is the model usable, does this page have
+    /// content worth asking about, and is a background standing result waiting?
+    @Published var aiAvailable = false
+    @Published var pageAIUsable = false
+    @Published var standingReady = false
+    /// A background standing skill was blocked/failed — chip shows "AI paused".
+    @Published var standingPaused = false
+    @Published var standingSkillName = ""
 
     // True while the URL field is being edited — hides the AI invite so it
     // never sits on top of a URL you're typing.
@@ -65,6 +75,9 @@ final class ChromeModel: ObservableObject {
         var reloadSkills: () -> Void = {}
         var openSkills: () -> Void = {}
         var closeAI: () -> Void = {}
+        var retryAI: () -> Void = {}
+        var openStanding: () -> Void = {}
+        var openPaused: () -> Void = {}
     }
     var actions = Actions()
 

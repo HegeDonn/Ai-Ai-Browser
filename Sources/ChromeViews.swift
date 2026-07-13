@@ -138,10 +138,14 @@ struct DockView: View {
             .padding(.vertical, 7)
             .background(Capsule().fill(Palette.inset))
             .overlay(alignment: .trailing) {
-                // The AI invite sits in the bar's empty space; it steps aside
-                // while you're typing a URL or already in AI mode.
-                if !chrome.aiMode, !chrome.urlBarEditing, chrome.pathSuggestions.isEmpty {
-                    AIInvite { chrome.actions.enterAI() }
+                // The AI chip sits in the bar's empty space. It steps aside
+                // while typing / in AI mode, and only appears when AI can help:
+                // either a background result is ready, or the model's available
+                // and the page has content worth asking about.
+                if !chrome.aiMode, !chrome.urlBarEditing, chrome.pathSuggestions.isEmpty,
+                   chrome.standingReady || chrome.standingPaused
+                       || (chrome.aiAvailable && chrome.pageAIUsable) {
+                    AIInvite(chrome: chrome)
                         .padding(.trailing, 8)
                 }
             }
@@ -228,28 +232,45 @@ struct MascotBadge: View {
     }
 }
 
-/// The gentle "activate me" invite that lives in the empty right end of the
-/// address bar. Tapping it opens AI mode + the skills palette.
+/// The AI chip in the empty right end of the address bar. Two states:
+/// "AI available" (click → palette) or "<skill> ready" when a background
+/// always-on task has a result waiting (click → open it). Hidden entirely by
+/// the dock when AI can't help this page.
 struct AIInvite: View {
-    let tap: () -> Void
+    @ObservedObject var chrome: ChromeModel
     @State private var pulse = false
 
+    private static let pausedColor = Color(red: 0.98, green: 0.70, blue: 0.24)
+
     var body: some View {
-        Button(action: tap) {
+        let ready = chrome.standingReady
+        let paused = chrome.standingPaused && !ready
+        Button {
+            if ready { chrome.actions.openStanding() }
+            else if paused { chrome.actions.openPaused() }
+            else { chrome.actions.enterAI() }
+        } label: {
             HStack(spacing: 5) {
                 if let mascot = mascotNSImage {
                     Image(nsImage: mascot).resizable().scaledToFit().frame(width: 16, height: 16)
                 }
-                Text("AI ready")
+                Text(ready ? "\(chrome.standingSkillName) ready"
+                     : paused ? "AI paused"
+                     : "AI available")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.85))
+                    .foregroundColor(ready || paused ? .black.opacity(0.85) : .white.opacity(0.85))
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Capsule().fill(Palette.accent.opacity(pulse ? 0.42 : 0.24)))
+            .background(Capsule().fill(
+                ready ? Palette.accent
+                : paused ? Self.pausedColor
+                : Palette.accent.opacity(pulse ? 0.42 : 0.24)))
         }
         .buttonStyle(.plain)
-        .help("Ready-made AI skills live here — activate me")
+        .help(ready ? "A background skill finished — click to see it"
+              : paused ? "A background skill was blocked — click to check"
+              : "Ai-Ai can help with this page")
         .onAppear {
             withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
                 pulse = true
@@ -264,12 +285,74 @@ struct SkillPaletteHost: View {
     @ObservedObject var chrome: ChromeModel
 
     var body: some View {
-        VStack {
-            Spacer()
-            SkillPaletteView(chrome: chrome)
-                .padding(.bottom, 10)
+        ZStack {
+            // Invisible backdrop: keeps the page visible but swallows clicks so
+            // they can't fall through to page links. Tap it to leave.
+            Color.black.opacity(0.001)
+                .contentShape(Rectangle())
+                .onTapGesture { chrome.actions.closeAI() }
+            VStack {
+                Spacer()
+                surface.padding(.bottom, 10)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var surface: some View {
+        if chrome.aiGuardrail {
+            GuardrailRetryView(chrome: chrome)
+        } else if chrome.aiBusy || !(chrome.aiAnswer ?? "").isEmpty {
+            AIPanel(chrome: chrome)
+        } else {
+            SkillPaletteView(chrome: chrome)
+        }
+    }
+}
+
+/// Shown when Apple's on-device safety guardrail blocked a page: explain it
+/// plainly and offer the experimental "retry without flagged words".
+struct GuardrailRetryView: View {
+    @ObservedObject var chrome: ChromeModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if let mascot = mascotNSImage {
+                    Image(nsImage: mascot).resizable().scaledToFit().frame(width: 22, height: 22)
+                }
+                Text("\(chrome.standingActive && !chrome.standingSkillName.isEmpty ? chrome.standingSkillName : (chrome.selectedSkill?.name ?? "Ai-Ai")) — blocked")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer(minLength: 0)
+                Text("esc to close")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.35))
+            }
+            Text("Apple's on-device safety filter flagged this page (topics like death or crime, even in normal news). Nothing left your Mac — this is Apple's model, not us.")
+                .font(.system(size: 12))
+                .foregroundColor(.white.opacity(0.8))
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button { chrome.actions.retryAI() } label: {
+                    Text("Try again without flagged words")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.black.opacity(0.85))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(Palette.accent))
+                }
+                .buttonStyle(.plain)
+                Button("Give up") { chrome.actions.closeAI() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.5))
+                Spacer()
+            }
+        }
+        .padding(16)
+        .frame(width: 560)
+        .aiaiGlass(RoundedRectangle(cornerRadius: 18), tint: 0.6)
+        .transition(.opacity)
     }
 }
 
@@ -428,14 +511,18 @@ struct SkillsSettingsView: View {
     @State private var draftBody = ""
 
     var body: some View {
-        VStack {
-            Spacer()
+        ZStack {
+            // Dim backdrop that catches clicks (no fall-through to the page) and
+            // closes the panel when you click outside the card.
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { chrome.skillsVisible = false }
             Group {
                 if isNew || editing != nil { editor } else { list }
             }
             .frame(width: 540)
             .aiaiGlass(RoundedRectangle(cornerRadius: 20), tint: 0.65)
-            Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -459,13 +546,59 @@ struct SkillsSettingsView: View {
                     VStack(spacing: 8) {
                         ForEach(chrome.skills) { skill in row(skill) }
                     }
-                }.frame(maxHeight: 360)
+                }.frame(maxHeight: 240)
             }
+
+            alwaysOnSection
+
             Text("stored as .md in Application Support ▸ Ai-Ai ▸ skills · esc to close")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundColor(.white.opacity(0.3))
         }
         .padding(20)
+    }
+
+    // Every site with an always-on skill, each removable — the one place to see
+    // and undo what "always on this site" set up. (Add new ones from a page:
+    // /ai → pick a skill → "always on this site".)
+    private var alwaysOnSection: some View {
+        let tasks = RememberedSites.standingTasks()
+        return VStack(alignment: .leading, spacing: 8) {
+            if !tasks.isEmpty {
+                Divider().overlay(Color.white.opacity(0.12))
+                Text("Always-on tasks")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.5))
+                ForEach(tasks, id: \.host) { task in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(task.host)
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.85))
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        VStack(alignment: .trailing, spacing: 4) {
+                            ForEach(task.skills, id: \.self) { skill in
+                                HStack(spacing: 4) {
+                                    Text(skill)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(.black.opacity(0.8))
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundColor(.black.opacity(0.5))
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Capsule().fill(Palette.accent))
+                                .contentShape(Capsule())
+                                .onTapGesture {
+                                    RememberedSites.setAutoSkill(task.host, skill: skill, on: false)
+                                    chrome.alwaysTick += 1   // re-render the list
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func row(_ skill: Skill) -> some View {
@@ -801,17 +934,9 @@ struct OverlayView: View {
                         .transition(.opacity)
                 }
             }
-            // The answer card is display-only, so it's fine in this pass-through
-            // overlay (typed /ai and standing always-on tasks share it). The
-            // interactive palette lives in its own host.
-            if (chrome.aiMode || chrome.standingActive)
-                && (chrome.aiBusy || !(chrome.aiAnswer ?? "").isEmpty) {
-                VStack {
-                    Spacer()
-                    AIPanel(chrome: chrome)
-                        .padding(.bottom, 96)
-                }
-            }
+            // (The AI answer card, palette and guardrail retry all live in the
+            // interactive palette host now, so they catch clicks instead of
+            // letting them fall through to the page.)
             if chrome.helpVisible {
                 HelpOverlayView()
             }
@@ -1312,7 +1437,9 @@ struct AIPanel: View {
                     Image(nsImage: image).resizable().scaledToFit()
                         .frame(width: 22, height: 22)
                 }
-                Text(chrome.selectedSkill?.name ?? "Ai-Ai")
+                Text(chrome.standingActive && !chrome.standingSkillName.isEmpty
+                        ? chrome.standingSkillName
+                        : (chrome.selectedSkill?.name ?? "Ai-Ai"))
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(.white)
                 if chrome.standingActive {

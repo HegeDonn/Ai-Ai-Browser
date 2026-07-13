@@ -92,6 +92,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// The last URL a standing (always-on) skill ran for — so it fires once per
     /// page, not on every minor navigation.
     var lastStandingURL: String?
+    /// A background standing-skill result waiting to be peeked at, if any, or a
+    /// flag that the background run was blocked (guardrail) and needs a look.
+    var standingResult: String?
+    var standingSkill: String?
+    var standingBlocked = false
 
     func load(_ url: URL) {
         hasContent = true
