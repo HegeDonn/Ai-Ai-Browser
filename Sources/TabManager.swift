@@ -65,7 +65,7 @@ final class TabManager: NSObject, ObservableObject {
     /// and leave the source where it was.
     func openRouted(url: URL, from source: BrowserTab) {
         let sourceHost = URL(string: source.urlString)?.host
-        if source.isEmptyFrame || SiteStores.sameSite(url.host, sourceHost) {
+        if source.isEmptyFrame || sameSite(url.host, sourceHost) {
             replaceTab(source, with: url)
         } else {
             newTab(url: url)
@@ -76,6 +76,8 @@ final class TabManager: NSObject, ObservableObject {
         guard let idx = tabs.firstIndex(where: { $0 === source }) else {
             newTab(url: url); return
         }
+        // Sealed-room re-homing builds a fresh web view, so back/forward
+        // history is intentionally reset — a known trade-off of the isolation.
         let tab = BrowserTab(configuration: Self.freshConfiguration(forHost: url.host), manager: self)
         tab.containerHost = SiteStores.canonicalRememberedHost(for: url.host)
         tab.load(url)
@@ -177,6 +179,10 @@ final class TabManager: NSObject, ObservableObject {
         let opener = currentTab
         let tab = BrowserTab(configuration: configuration, manager: self)
         tab.containerHost = opener?.containerHost   // popup shares opener's store
+        // WebKit loads the link into this web view itself (our load() is never
+        // called), so mark it real — otherwise a split pane treats it as an
+        // empty frame and shows the start page over the loaded content.
+        tab.hasContent = true
         if chrome?.splitActive == true {
             let focused = currentIndex
             let other = focused % 2 == 0 ? focused + 1 : focused - 1
@@ -202,6 +208,14 @@ final class TabManager: NSObject, ObservableObject {
         if let index = tabs.firstIndex(where: { $0 === tab }) {
             close(index: index)
         }
+    }
+
+    /// Search selected text with the user's chosen engine, in a new Ai-Ai tab.
+    /// queryURL encodes the raw query itself — pre-encoding here would
+    /// double-encode it.
+    func searchInNewTab(_ query: String) {
+        guard let url = URL(string: AppSettings.shared.searchEngine.queryURL(for: query)) else { return }
+        newTab(url: url)
     }
 
     // MARK: - Rot & snapshots
@@ -277,7 +291,7 @@ final class TabManager: NSObject, ObservableObject {
     func saveSession() {
         // Start pages are stored as "" and restored as start pages.
         let urls = tabs.map { tab -> String in
-            guard let url = tab.webView.url, url.absoluteString != "about:blank" else { return "" }
+            guard let url = tab.webView.url, url.absoluteString != aboutBlank else { return "" }
             return url.absoluteString
         }
         UserDefaults.standard.set(urls, forKey: Self.sessionURLsKey)

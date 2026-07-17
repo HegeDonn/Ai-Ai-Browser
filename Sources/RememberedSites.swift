@@ -70,39 +70,38 @@ enum RememberedSites {
     @discardableResult
     static func remove(_ host: String) -> Bool {
         let before = records
-        let after = before.filter { !related($0.host, host) }
+        let after = before.filter { !sameSite($0.host, host) }
         guard after.count != before.count else { return false }
         save(after)
         return true
     }
 
     static func isRemembered(_ host: String) -> Bool {
-        records.contains { related($0.host, host) }
+        records.contains { sameSite($0.host, host) }
     }
 
     /// The stored record host that owns `host` (exact or subdomain), or nil —
     /// so every subdomain maps to one canonical container.
     static func match(_ host: String?) -> String? {
         guard let host, !host.isEmpty else { return nil }
-        let h = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        return records.first { related($0.host, h) }?.host
+        return records.first { sameSite($0.host, host) }?.host
     }
 
     // Per-site pop-up permission — remembering a site does NOT grant it.
     static func allowsPopups(_ host: String) -> Bool {
-        records.contains { related($0.host, host) && $0.allowPopups }
+        records.contains { sameSite($0.host, host) && $0.allowPopups }
     }
 
     static func setAllowsPopups(_ host: String, _ allowed: Bool) {
         var items = records
-        guard let index = items.firstIndex(where: { related($0.host, host) }) else { return }
+        guard let index = items.firstIndex(where: { sameSite($0.host, host) }) else { return }
         items[index].allowPopups = allowed
         save(items)
     }
 
     // Standing tasks — skills that auto-run on this remembered site.
     static func autoSkills(_ host: String) -> [String] {
-        records.first { related($0.host, host) }?.autoSkills ?? []
+        records.first { sameSite($0.host, host) }?.autoSkills ?? []
     }
 
     static func isAutoSkill(_ host: String, skill: String) -> Bool {
@@ -118,7 +117,7 @@ enum RememberedSites {
 
     static func setAutoSkill(_ host: String, skill: String, on: Bool) {
         var items = records
-        guard let index = items.firstIndex(where: { related($0.host, host) }) else { return }
+        guard let index = items.firstIndex(where: { sameSite($0.host, host) }) else { return }
         var list = items[index].autoSkills
         if on {
             if !list.contains(skill) { list.append(skill) }
@@ -129,12 +128,9 @@ enum RememberedSites {
         save(items)
     }
 
-    /// WebKit data records use the registrable domain ("yle.fi") while we
-    /// store full hosts ("areena.yle.fi") — treat either direction of
-    /// subdomain relationship as a match.
-    private static func related(_ a: String, _ b: String) -> Bool {
-        a == b || a.hasSuffix("." + b) || b.hasSuffix("." + a)
-    }
+    // Matching here uses the shared sameSite (SiteHost.swift) — the same
+    // predicate the sealed-room routing uses, so remember/forget/purge and
+    // routing can never disagree about what "the same site" means.
 
     /// Wipes one site's data the moment its tab closes — people rarely quit
     /// the whole browser. Skips remembered sites and sites still open in
@@ -145,9 +141,9 @@ enum RememberedSites {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         store.fetchDataRecords(ofTypes: types) { records in
             let doomed = records.filter { record in
-                related(record.displayName, host)
-                    && !all.contains { related($0, record.displayName) }
-                    && !openHosts.contains { related($0, record.displayName) }
+                sameSite(record.displayName, host)
+                    && !all.contains { sameSite($0, record.displayName) }
+                    && !openHosts.contains { sameSite($0, record.displayName) }
             }
             guard !doomed.isEmpty else { return }
             store.removeData(ofTypes: types, for: doomed) {}
@@ -160,7 +156,7 @@ enum RememberedSites {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         store.fetchDataRecords(ofTypes: types) { records in
             let doomed = records.filter { record in
-                !all.contains { related($0, record.displayName) }
+                !all.contains { sameSite($0, record.displayName) }
             }
             guard !doomed.isEmpty else {
                 completion?()

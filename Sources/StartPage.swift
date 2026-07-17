@@ -63,6 +63,16 @@ enum StartPage {
         """
     }
 
+    /// Minimal HTML escape for text interpolated into our generated pages —
+    /// `errorHTML` receives navigation-derived strings a hostile page can shape.
+    private static func htmlEscaped(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
+    }
+
     static func errorHTML(message: String, url: String) -> String {
         """
         <!DOCTYPE html>
@@ -75,8 +85,8 @@ enum StartPage {
         </style></head><body>
           <div class="box">
             <h2>Page didn&rsquo;t load</h2>
-            <div>\(message)</div>
-            <div class="url">\(url)</div>
+            <div>\(htmlEscaped(message))</div>
+            <div class="url">\(htmlEscaped(url))</div>
           </div>
         </body></html>
         """

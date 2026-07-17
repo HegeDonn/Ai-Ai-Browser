@@ -3,6 +3,9 @@ import SwiftUI
 import WebKit
 import Combine
 
+/// The Esc key's hardware code (AppKit has no named constant for it).
+private let escKeyCode: UInt16 = 53
+
 /// NSHostingView that lets you drag the window from the top gradient bar
 /// (and double-click it to zoom), like a real titlebar.
 final class DraggableHostingView<Content: View>: NSHostingView<Content> {
@@ -143,7 +146,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                 return nil
             }
 
-            guard event.keyCode == 53 else { return event }
+            guard event.keyCode == escKeyCode else { return event }
             if self.chrome.helpVisible {
                 self.chrome.helpVisible = false
                 return nil
@@ -326,8 +329,12 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         guard tabManager.tabs.indices.contains(index) else { return }
         let tab = tabManager.tabs[index]
         if tab.isEmptyFrame {
+            // Capture the tab's stable id, not the numeric slot: tabs can be
+            // reordered or closed while the empty pane sits waiting, and the
+            // index would then point at whatever tab moved into its place.
+            let id = tab.id
             installEmpty(in: pane) { [weak self] text in
-                self?.fillSlot(index, in: pane, text: text)
+                self?.fillSlot(id: id, in: pane, text: text)
             }
         } else {
             install(tab.webView, in: pane)
@@ -359,9 +366,9 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         pane.addSubview(host)
     }
 
-    private func fillSlot(_ index: Int, in pane: NSView, text: String) {
-        guard tabManager.tabs.indices.contains(index), let url = resolveURL(text) else { return }
-        let tab = tabManager.tabs[index]
+    private func fillSlot(id: UUID, in pane: NSView, text: String) {
+        guard let tab = tabManager.tabs.first(where: { $0.id == id }),
+              let url = resolveURL(text) else { return }
         tab.load(url)
         // Swap the empty-frame view for the web view right away.
         install(tab.webView, in: pane)
@@ -772,8 +779,9 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                 ? input : "https://" + input
             return URL(string: candidate)
         } else {
-            let query = input.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? input
-            return URL(string: AppSettings.shared.searchEngine.queryURL(for: query))
+            // queryURL encodes the raw query itself — pre-encoding here would
+            // double-encode it.
+            return URL(string: AppSettings.shared.searchEngine.queryURL(for: input))
         }
     }
 
@@ -782,7 +790,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             chrome.showToast("Nothing to remember on this page")
             return
         }
-        let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        let domain = siteHost(host)
         if command == "/remember" {
             RememberedSites.add(domain)
             // Move this tab into the site's new persistent container: copy the
@@ -796,8 +804,14 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             }
             chrome.showToast("Remembered — \(domain) keeps its login and data from now on")
         } else {
+            // Resolve the container owner *before* removing the record — after
+            // removal the lookup returns nil, and forgetting from a subdomain
+            // (remembered yle.fi, /forget on areena.yle.fi) would miss the
+            // container's map key and leak it forever.
+            let owner = SiteStores.canonicalRememberedHost(for: domain) ?? domain
             if RememberedSites.remove(domain) {
-                SiteStores.forget(host: domain)   // delete its container from disk
+                SiteStores.forget(host: owner)   // delete its container from disk
+                RememberedSites.purgeData(forHost: domain, keepingOpenHosts: [])   // isolation-off mode: default store
                 chrome.showToast("Forgotten — \(domain) will be wiped like everything else")
             } else {
                 chrome.showToast("\(domain) wasn't remembered anyway")
@@ -880,6 +894,10 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         let skill: String?
         var pageText: String
         let standing: Bool
+        /// The tab the page text came from, so a retry never runs another
+        /// page's text into the visible card. Weak: a remembered request must
+        /// not keep a closed tab alive.
+        weak var tab: BrowserTab?
     }
     private var lastAIRequest: AIRequest?
 
@@ -890,7 +908,8 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         tab.webView.evaluateJavaScript("document.body.innerText") { [weak self] result, _ in
             let pageText = (result as? String) ?? ""
             self?.runAI(AIRequest(title: title, question: question,
-                                  skill: skillBody, pageText: pageText, standing: false))
+                                  skill: skillBody, pageText: pageText, standing: false,
+                                  tab: tab))
         }
     }
 
@@ -922,6 +941,13 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     /// try the same request again.
     private func retryAISanitized() {
         guard var request = lastAIRequest else { return }
+        // The retry re-runs saved page text; if the tab it came from is gone
+        // or no longer current, it would paint another page's answer onto the
+        // visible card — refuse instead.
+        guard let owner = request.tab, owner === tabManager.currentTab else {
+            chrome.showToast("That request came from another tab")
+            return
+        }
         let (cleaned, removed) = SafeText.mask(request.pageText)
         request.pageText = cleaned
         if removed.isEmpty {
@@ -989,9 +1015,14 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                         // and keep the request so a retry can be offered.
                         tab.standingBlocked = true
                         tab.standingSkill = skill.name
-                        self.lastAIRequest = AIRequest(title: title, question: "",
-                                                       skill: skill.body, pageText: pageText,
-                                                       standing: true)
+                        // Don't clobber a guardrail retry the user already has
+                        // showing (chrome.aiGuardrail) — that retry belongs to
+                        // their /ai request, not this background run.
+                        if !self.chrome.aiGuardrail {
+                            self.lastAIRequest = AIRequest(title: title, question: "",
+                                                           skill: skill.body, pageText: pageText,
+                                                           standing: true, tab: tab)
+                        }
                         if current {
                             self.chrome.standingPaused = true
                             self.chrome.standingSkillName = skill.name

@@ -13,13 +13,20 @@ enum SearchEngine: String, CaseIterable {
         }
     }
 
+    /// The search URL for a *raw* query. Encoding happens here, once, via
+    /// URLComponents — callers must not pre-encode, and `&`/`=` in the query
+    /// get escaped so selected text can't inject extra parameters.
     func queryURL(for query: String) -> String {
+        let base: String
         switch self {
-        case .qwant: return "https://www.qwant.com/?q=\(query)"
-        case .duckduckgo: return "https://duckduckgo.com/?q=\(query)"
-        case .google: return "https://www.google.com/search?q=\(query)"
-        case .bing: return "https://www.bing.com/search?q=\(query)"
+        case .qwant: base = "https://www.qwant.com/"
+        case .duckduckgo: base = "https://duckduckgo.com/"
+        case .google: base = "https://www.google.com/search"
+        case .bing: base = "https://www.bing.com/search"
         }
+        var components = URLComponents(string: base)
+        components?.queryItems = [URLQueryItem(name: "q", value: query)]
+        return components?.url?.absoluteString ?? base
     }
 }
 

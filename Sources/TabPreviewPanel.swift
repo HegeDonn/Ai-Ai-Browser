@@ -84,6 +84,10 @@ struct TabsWindowView: View {
         }
         .ignoresSafeArea()
         .onReceive(tick) { t in
+            // The panel is hidden with orderOut, never destroyed, so this
+            // timer ticks for the whole session — only do the expensive
+            // per-tab snapshot work while the panel is actually visible.
+            guard chrome.tabsPanelVisible else { return }
             now = t
             tabs.refreshPanelSnapshots()
         }

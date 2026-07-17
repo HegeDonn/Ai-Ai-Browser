@@ -154,8 +154,15 @@ enum AiAiPlayer {
     }
 
     private static func videoID(from url: URL) -> String? {
-        URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first { $0.name == "v" }?.value
+        guard let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "v" })?.value else { return nil }
+        // The ID gets interpolated into iframe HTML, so allowlist it — a
+        // crafted `v` parameter must not be able to inject markup. Real
+        // YouTube IDs are exactly 11 chars of [A-Za-z0-9_-].
+        guard id.count == 11, id.allSatisfy({ ch in
+            ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "-")
+        }) else { return nil }
+        return id
     }
 
     /// "t=90", "t=90s" or "t=1m30s" → seconds.

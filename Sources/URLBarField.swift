@@ -75,7 +75,7 @@ struct URLBarField: NSViewRepresentable {
             field.stringValue = modal ? "" : displayURL(tab.urlString)
         }
 
-        // Focus requests from Cmd+L / Cmd+T / Cmd+F.
+        // Focus requests from Cmd+B / Cmd+T / Cmd+F.
         if chrome.urlBarFocusToken != coordinator.lastFocusToken {
             coordinator.lastFocusToken = chrome.urlBarFocusToken
             DispatchQueue.main.async {
@@ -286,7 +286,7 @@ final class SmartTextField: NSTextField {
     override func becomeFirstResponder() -> Bool {
         // Set the full URL *before* editing begins, so the cell selects the
         // full string (not the shortened domain).
-        if fullURL.isEmpty || fullURL == "about:blank" {
+        if fullURL.isEmpty || fullURL == aboutBlank {
             stringValue = ""
         } else {
             stringValue = fullURL

@@ -57,9 +57,8 @@ enum AddressCompleter {
 
         var hosts = RememberedSites.all
         for bookmark in Bookmarks.all {
-            if var host = URL(string: bookmark.url)?.host {
-                if host.hasPrefix("www.") { host.removeFirst(4) }
-                hosts.append(host)
+            if let host = URL(string: bookmark.url)?.host {
+                hosts.append(siteHost(host))
             }
         }
         return hosts
@@ -73,9 +72,8 @@ enum AddressCompleter {
         let t = text.lowercased()
         if RememberedSites.all.contains(where: { $0.lowercased() == t }) { return true }
         return Bookmarks.all.contains { bookmark in
-            guard var host = URL(string: bookmark.url)?.host else { return false }
-            if host.hasPrefix("www.") { host.removeFirst(4) }
-            return host.lowercased() == t
+            guard let host = URL(string: bookmark.url)?.host else { return false }
+            return siteHost(host).lowercased() == t
         }
     }
 
@@ -86,8 +84,9 @@ enum AddressCompleter {
         var seen = Set<String>()
         var suggestions: [PathSuggestion] = []
         for bookmark in Bookmarks.all {
-            guard let url = URL(string: bookmark.url), var host = url.host?.lowercased() else { continue }
-            if host.hasPrefix("www.") { host.removeFirst(4) }
+            // Lowercase before stripping, so an upper-case "WWW." still strips.
+            guard let url = URL(string: bookmark.url), let raw = url.host?.lowercased() else { continue }
+            let host = siteHost(raw)
             guard host == r else { continue }
             var path = url.path
             if path.isEmpty || path == "/" { continue }

@@ -67,7 +67,7 @@ enum SiteStores {
                              completion: @escaping () -> Void) {
         let dest = container(for: canonicalRememberedHost(for: host) ?? host).httpCookieStore
         source.httpCookieStore.getAllCookies { cookies in
-            let mine = cookies.filter { SiteStores.sameSite(domain(of: $0), host) }
+            let mine = cookies.filter { sameSite(domain(of: $0), host) }   // SiteHost.swift
             guard !mine.isEmpty else { completion(); return }
             let group = DispatchGroup()
             for cookie in mine {
@@ -79,13 +79,17 @@ enum SiteStores {
     }
 
     /// Forget a site: drop its container mapping and delete its on-disk data.
-    static func forget(host: String) {
-        let owner = canonicalRememberedHost(for: host) ?? host
+    /// Callers must pass the canonical owner, resolved *before* removing the
+    /// remembered record — after removal `canonicalRememberedHost` returns nil,
+    /// so a lookup here would miss subdomains and leak the container.
+    static func forget(host owner: String) {
         live[owner] = nil
         var m = map
-        guard let saved = m.removeValue(forKey: owner),
-              let uuid = UUID(uuidString: saved) else { return }
+        guard let saved = m.removeValue(forKey: owner) else { return }
+        // Drop the mapping even if the UUID string is corrupt, so purgeOrphans
+        // can reap the directory on next launch instead of protecting it.
         map = m
+        guard let uuid = UUID(uuidString: saved) else { return }
         WKWebsiteDataStore.remove(forIdentifier: uuid) { _ in }
     }
 
@@ -100,16 +104,8 @@ enum SiteStores {
         }
     }
 
-    /// Do two hosts belong to the same registrable site (ignoring www / subs)?
-    static func sameSite(_ a: String?, _ b: String?) -> Bool {
-        guard let a, let b else { return a == nil && b == nil }
-        let x = strip(a), y = strip(b)
-        return x == y || x.hasSuffix("." + y) || y.hasSuffix("." + x)
-    }
-
-    private static func strip(_ host: String) -> String {
-        host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    }
+    // The same-site predicate lives in SiteHost.swift — one definition shared
+    // with the purge logic, so routing and forgetting can never disagree.
 
     private static func domain(of cookie: HTTPCookie) -> String {
         var d = cookie.domain

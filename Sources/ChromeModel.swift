@@ -108,16 +108,19 @@ final class ChromeModel: ObservableObject {
     }
 }
 
+/// The blank-page URL a start page reports — one spelling for every check.
+let aboutBlank = "about:blank"
+
 /// "www.github.com" → "github.com"; non-URLs pass through untouched.
 func domainOnly(_ urlString: String) -> String {
-    if urlString.isEmpty || urlString == "about:blank" { return "" }
+    if urlString.isEmpty || urlString == aboutBlank { return "" }
     guard let host = URL(string: urlString)?.host else { return urlString }
-    return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    return siteHost(host)
 }
 
 /// The address exactly as it is — no stripping, no abbreviation. The bar
 /// always tells the whole truth; only the start page shows as empty.
 func displayURL(_ urlString: String) -> String {
-    if urlString.isEmpty || urlString == "about:blank" { return "" }
+    if urlString.isEmpty || urlString == aboutBlank { return "" }
     return urlString
 }

@@ -1087,7 +1087,7 @@ struct BookmarksPanelView: View {
 
     private var addButton: some View {
         let currentURL = tabs.currentTab?.webView.url?.absoluteString
-        let canAdd = currentURL != nil && currentURL != "about:blank"
+        let canAdd = currentURL != nil && currentURL != aboutBlank
         return Button {
             addCurrentPage()
         } label: {
@@ -1104,7 +1104,7 @@ struct BookmarksPanelView: View {
 
     private func addCurrentPage() {
         guard let tab = tabs.currentTab,
-              let url = tab.webView.url?.absoluteString, url != "about:blank" else { return }
+              let url = tab.webView.url?.absoluteString, url != aboutBlank else { return }
         let name = tab.title.isEmpty ? domainOnly(url) : tab.title
         if !Bookmarks.contains(url) {
             Bookmarks.add(name: name, url: url)
@@ -1332,8 +1332,13 @@ struct SettingsPanelView: View {
         settings.splitAspectRatio = presets[next]
     }
 
+    /// Version read from Info.plist so the plist is the single source of truth.
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+
     private var aboutSection: some View {
-        Text("Ai-Ai Browser 0.7")
+        Text("Ai-Ai Browser \(appVersion)")
             .font(.system(size: 11, design: .monospaced))
             .foregroundColor(.white.opacity(0.35))
             .frame(maxWidth: .infinity)
@@ -1405,8 +1410,13 @@ struct SettingsPanelView: View {
     // MARK: Actions
 
     private func forget(_ site: String) {
+        // Resolve the container owner *before* removing the record — after
+        // removal the lookup returns nil and the site's persistent container
+        // (cookies, logins, IndexedDB) would survive on disk forever.
+        let owner = SiteStores.canonicalRememberedHost(for: site) ?? site
         RememberedSites.remove(site)
-        RememberedSites.purgeData(forHost: site, keepingOpenHosts: [])
+        SiteStores.forget(host: owner)   // delete its container from disk
+        RememberedSites.purgeData(forHost: site, keepingOpenHosts: [])   // isolation-off mode: default store
         sites = RememberedSites.all
     }
 

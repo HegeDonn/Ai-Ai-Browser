@@ -28,15 +28,25 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     private let activityRelay = ActivityRelay()
 
     init(configuration: WKWebViewConfiguration, manager: TabManager) {
-        self.webView = WKWebView(frame: .zero, configuration: configuration)
+        self.webView = AiAiWebView(frame: .zero, configuration: configuration)
         self.manager = manager
         super.init()
+
+        // Right-click "Search with…" on a selection: use our search engine and
+        // open in a new Ai-Ai tab, not Google-in-Safari.
+        (webView as? AiAiWebView)?.onSearchSelection = { [weak self] text in
+            self?.manager?.searchInNewTab(text)
+        }
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
+        // Debug only — release builds must not expose remembered-site sessions
+        // to anyone with local access to Safari's inspector.
+        #if DEBUG
         webView.isInspectable = true
+        #endif
 
         // Any real interaction on the page (move, click, scroll, key) resets
         // the rot timer — so "rotting" means genuinely idle, not just old.
@@ -44,9 +54,15 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         let ucc = webView.configuration.userContentController
         ucc.removeScriptMessageHandler(forName: "aiaiActivity")   // guard popups
         ucc.add(activityRelay, name: "aiaiActivity")
-        ucc.addUserScript(WKUserScript(source: Self.activityScript,
-                                       injectionTime: .atDocumentStart,
-                                       forMainFrameOnly: false))
+        // Popup configurations arrive with the opener's user scripts already
+        // installed; skip the add if ours is there so popup chains don't stack
+        // copies. (Checking the source is safer than removeAllUserScripts,
+        // which would silently drop any script a future feature installs.)
+        if !ucc.userScripts.contains(where: { $0.source == Self.activityScript }) {
+            ucc.addUserScript(WKUserScript(source: Self.activityScript,
+                                           injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: false))
+        }
 
         observations = [
             webView.observe(\.title) { [weak self] wv, _ in
@@ -130,8 +146,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     """
 
     private var host: String {
-        guard let h = URL(string: urlString)?.host else { return "" }
-        return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+        siteHost(URL(string: urlString)?.host)
     }
 
     /// Immune tabs never rot: the start page, /paused tabs, remembered sites.
@@ -180,7 +195,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     }
 
     var isStartPage: Bool {
-        webView.url == nil || webView.url?.absoluteString == "about:blank"
+        webView.url == nil || webView.url?.absoluteString == aboutBlank
     }
 
     /// Whether to render this as an empty frame (mascot + address bar).
@@ -192,6 +207,32 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         if !title.isEmpty { return title }
         let d = domainOnly(urlString)
         return d.isEmpty ? "New Tab" : d
+    }
+}
+
+/// WKWebView subclass that rewrites the "Search with Web" context-menu item so
+/// a selection search uses Ai-Ai's chosen engine and opens in a new Ai-Ai tab —
+/// instead of the default "Search Google" that opens Safari.
+final class AiAiWebView: WKWebView {
+    var onSearchSelection: ((String) -> Void)?
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        // "SearchWeb" is WebKit's private identifier; if Apple renames it this
+        // simply matches nothing and the item keeps its default behavior.
+        for item in menu.items where item.identifier?.rawValue.contains("SearchWeb") == true {
+            item.title = "Search with \(AppSettings.shared.searchEngine.label)"
+            item.target = self
+            item.action = #selector(aiaiSearchSelection(_:))
+        }
+    }
+
+    @objc private func aiaiSearchSelection(_ sender: Any?) {
+        evaluateJavaScript("window.getSelection().toString()") { [weak self] result, _ in
+            let text = (result as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !text.isEmpty else { return }
+            self?.onSearchSelection?(text)
+        }
     }
 }
 
@@ -231,16 +272,18 @@ extension BrowserTab: WKNavigationDelegate {
         // granted pop-ups in its per-site settings.
         if navigationAction.targetFrame?.isMainFrame == true,
            let host = navigationAction.request.url?.host {
-            let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            let domain = siteHost(host)
             webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically =
                 !AppSettings.shared.blockPopups || RememberedSites.allowsPopups(domain)
         }
-        // Hand non-web schemes (mailto:, facetime:, spotify:, …) to the system.
+        // Non-web schemes (mailto:, facetime:, spotify:, …) launch other apps
+        // with page-chosen parameters, and any frame can trigger them without
+        // a user gesture — so ask first, never open silently.
         if let url = navigationAction.request.url,
            let scheme = url.scheme?.lowercased(),
            !["http", "https", "about", "blob", "data", "file", "javascript"].contains(scheme) {
-            NSWorkspace.shared.open(url)
             decisionHandler(.cancel)
+            confirmExternalOpen(url, scheme: scheme)
             return
         }
         // Remembered site = sealed room: a link you *click* to a different
@@ -280,6 +323,30 @@ extension BrowserTab: WKNavigationDelegate {
     // a remembered site's standing (always-on) skill gets a chance to run.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         manager?.onPageLoaded?(self)
+    }
+
+    /// Confirmation sheet before a non-web URL leaves the browser. Names the
+    /// app that would open when the system knows it, so the user judges the
+    /// real target ("Spotify"), not just an opaque scheme.
+    private func confirmExternalOpen(_ url: URL, scheme: String) {
+        let appName = NSWorkspace.shared.urlForApplication(toOpen: url)
+            .map { FileManager.default.displayName(atPath: $0.path) }
+        let alert = NSAlert()
+        alert.messageText = "Open \(appName ?? "another app")?"
+        alert.informativeText = "This page wants to open a \"\(scheme):\" link"
+            + (appName.map { " in \($0)" } ?? "") + "."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Cancel")
+        let decide: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .alertFirstButtonReturn {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        if let window = webView.window {
+            alert.beginSheetModal(for: window, completionHandler: decide)
+        } else {
+            decide(alert.runModal())
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -396,9 +463,12 @@ extension BrowserTab: WKDownloadDelegate {
                   suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
         let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first!
-        var dest = dir.appendingPathComponent(suggestedFilename)
-        let base = (suggestedFilename as NSString).deletingPathExtension
-        let ext = (suggestedFilename as NSString).pathExtension
+        // Leaf name only — a server-crafted filename with "../" must not be
+        // able to write outside Downloads.
+        let filename = (suggestedFilename as NSString).lastPathComponent
+        var dest = dir.appendingPathComponent(filename)
+        let base = (filename as NSString).deletingPathExtension
+        let ext = (filename as NSString).pathExtension
         var n = 2
         while FileManager.default.fileExists(atPath: dest.path) {
             let name = ext.isEmpty ? "\(base)-\(n)" : "\(base)-\(n).\(ext)"
