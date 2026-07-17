@@ -712,12 +712,17 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
 
     private static let detachedKey = "chromeDetached"
 
-    /// The grabber was dragged and released — if it landed on the tabs
-    /// window, move the chrome there.
+    /// The grabber was dragged and released. Dropped on the open tabs window:
+    /// the chrome moves there. No tabs window open: pulling the hinge out
+    /// means "give me the cockpit" — the tabs window opens with the bar in it.
     private func handleKnobDrop(at screenPoint: NSPoint) {
-        guard let panel = tabsWindow, panel.isVisible,
-              panel.frame.contains(screenPoint) else { return }
-        setChromeDetached(true)
+        if let panel = tabsWindow, panel.isVisible {
+            guard panel.frame.contains(screenPoint) else { return }   // missed → no-op
+            setChromeDetached(true)
+        } else {
+            chrome.tabsPanelVisible = true   // opens the panel via the sink
+            setChromeDetached(true)
+        }
     }
 
     func setChromeDetached(_ detached: Bool) {

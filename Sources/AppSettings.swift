@@ -76,7 +76,7 @@ final class AppSettings: ObservableObject {
             "isolateTabs": true,
             "blockPopups": true,
             "warnFraudulentSites": true,
-            "showTopBar": true,
+            "showTopBar": false,
             "ultrawideSplit": true,
             "splitAspectRatio": 2.4,
         ])
