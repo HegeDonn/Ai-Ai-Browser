@@ -765,6 +765,11 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             return
         }
         tab.load(url)
+        // The tab may have been an empty frame whose pane still shows the
+        // start view on top — re-lay the panes now that it has content.
+        // (The routed path above re-renders via the $tabs publisher; this
+        // in-place path fires no publisher, so refresh explicitly.)
+        if splitActive { layoutPanes() }
         focusWebView()
     }
 
