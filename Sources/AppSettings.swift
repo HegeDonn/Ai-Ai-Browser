@@ -52,6 +52,11 @@ final class AppSettings: ObservableObject {
     @Published var searchEngine: SearchEngine {
         didSet { UserDefaults.standard.set(searchEngine.rawValue, forKey: "searchEngine") }
     }
+    /// The top title capsule. Some people just want the page and nothing
+    /// else — off hides the capsule and the traffic lights with it.
+    @Published var showTopBar: Bool {
+        didSet { save("showTopBar", showTopBar); onChange?() }
+    }
     // Ultrawide split view: two sites side by side when the window is very
     // wide. Optional, on by default, tunable threshold.
     @Published var ultrawideSplit: Bool {
@@ -71,12 +76,14 @@ final class AppSettings: ObservableObject {
             "isolateTabs": true,
             "blockPopups": true,
             "warnFraudulentSites": true,
+            "showTopBar": true,
             "ultrawideSplit": true,
             "splitAspectRatio": 2.4,
         ])
         isolateTabs = defaults.bool(forKey: "isolateTabs")
         blockPopups = defaults.bool(forKey: "blockPopups")
         warnFraudulentSites = defaults.bool(forKey: "warnFraudulentSites")
+        showTopBar = defaults.bool(forKey: "showTopBar")
         ultrawideSplit = defaults.bool(forKey: "ultrawideSplit")
         splitAspectRatio = defaults.double(forKey: "splitAspectRatio")
         searchEngine = SearchEngine(rawValue: defaults.string(forKey: "searchEngine") ?? "") ?? .qwant

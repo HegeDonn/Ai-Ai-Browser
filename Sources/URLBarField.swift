@@ -75,11 +75,16 @@ struct URLBarField: NSViewRepresentable {
             field.stringValue = modal ? "" : displayURL(tab.urlString)
         }
 
-        // Focus requests from Cmd+B / Cmd+T / Cmd+F.
+        // Focus requests from Cmd+B / Cmd+T / Cmd+F. With the detachable
+        // chrome there can be two of these fields alive (main dock + tabs
+        // window bar) — only the visible one takes the focus, and its window
+        // is made key so typing actually lands in it.
         if chrome.urlBarFocusToken != coordinator.lastFocusToken {
             coordinator.lastFocusToken = chrome.urlBarFocusToken
             DispatchQueue.main.async {
-                field.window?.makeFirstResponder(field)
+                guard !field.isHiddenOrHasHiddenAncestor, let window = field.window else { return }
+                window.makeKeyAndOrderFront(nil)
+                window.makeFirstResponder(field)
             }
         }
     }

@@ -47,6 +47,12 @@ final class ChromeModel: ObservableObject {
     // never sits on top of a URL you're typing.
     @Published var urlBarEditing = false
 
+    /// Experiment: the chrome lives in the Ai-Ai Tabs window instead of the
+    /// main window (drag the grabber onto the tabs window to detach; the
+    /// return button or closing the tabs window brings it home). The main
+    /// window then shows nothing but the page.
+    @Published var chromeDetached = false
+
     // Path suggestion pills: when the typed/completed text is a known root
     // ("yle.fi"), deeper bookmarked paths ("/news") appear as pills beside
     // the field — mouse-clickable, or → / ← to select and Enter to go.
@@ -78,6 +84,7 @@ final class ChromeModel: ObservableObject {
         var retryAI: () -> Void = {}
         var openStanding: () -> Void = {}
         var openPaused: () -> Void = {}
+        var reattachChrome: () -> Void = {}
     }
     var actions = Actions()
 

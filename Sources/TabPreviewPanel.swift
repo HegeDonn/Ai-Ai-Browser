@@ -30,6 +30,28 @@ struct TabsWindowView: View {
                            GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
+        VStack(spacing: 8) {
+            slitContent
+            // Experiment: the detached chrome — the address bar docked at the
+            // bottom of this window, leaving the browser window completely open.
+            if chrome.chromeDetached, let tab = tabs.currentTab {
+                DetachedDockBar(tab: tab, tabs: tabs, chrome: chrome)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+            }
+        }
+        .ignoresSafeArea()
+        .onReceive(tick) { t in
+            // The panel is hidden with orderOut, never destroyed, so this
+            // timer ticks for the whole session — only do the expensive
+            // per-tab snapshot work while the panel is actually visible.
+            guard chrome.tabsPanelVisible else { return }
+            now = t
+            tabs.refreshPanelSnapshots()
+        }
+    }
+
+    private var slitContent: some View {
         ZStack(alignment: .topLeading) {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 10) {
@@ -81,15 +103,6 @@ struct TabsWindowView: View {
             CloseDot { chrome.tabsPanelVisible = false }
                 .padding(.leading, 20)
                 .padding(.top, 12)
-        }
-        .ignoresSafeArea()
-        .onReceive(tick) { t in
-            // The panel is hidden with orderOut, never destroyed, so this
-            // timer ticks for the whole session — only do the expensive
-            // per-tab snapshot work while the panel is actually visible.
-            guard chrome.tabsPanelVisible else { return }
-            now = t
-            tabs.refreshPanelSnapshots()
         }
     }
 
@@ -154,6 +167,49 @@ struct TabsWindowView: View {
                 draggingID = nil
                 dragOffset = .zero
             }
+    }
+}
+
+/// The detached chrome: a compact address bar living at the bottom of the
+/// tabs window while chromeDetached is on. Same field, nav buttons and AI
+/// chip as the main dock, squeezed for a narrow panel. The return button
+/// sends the bar back to the browser window.
+struct DetachedDockBar: View {
+    @ObservedObject var tab: BrowserTab
+    @ObservedObject var tabs: TabManager
+    @ObservedObject var chrome: ChromeModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            NavButtons(tab: tab, chrome: chrome)
+            HStack(spacing: 6) {
+                URLBarField(tab: tab, chrome: chrome)
+                    .frame(height: 20)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Palette.inset))
+            .overlay(alignment: .trailing) {
+                if !chrome.aiMode, !chrome.urlBarEditing, chrome.pathSuggestions.isEmpty,
+                   chrome.standingReady || chrome.standingPaused
+                       || (chrome.aiAvailable && chrome.pageAIUsable) {
+                    AIInvite(chrome: chrome)
+                        .padding(.trailing, 6)
+                }
+            }
+            // Send the bar home to the browser window.
+            Button { chrome.actions.reattachChrome() } label: {
+                Image(systemName: "arrow.uturn.left")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.7))
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Color.white.opacity(0.1)))
+            }
+            .buttonStyle(.plain)
+            .help("Move the bar back to the browser window")
+        }
+        .padding(8)
+        .aiaiGlass(RoundedRectangle(cornerRadius: 14), tint: 0.45)
     }
 }
 

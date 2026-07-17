@@ -24,6 +24,40 @@ final class PassThroughView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+/// Hosting view for the grabber knob: a plain click toggles the chrome, but a
+/// real drag tracks the mouse to its drop point so the knob can be dropped on
+/// the Ai-Ai Tabs window (detaching the chrome there). AppKit-level, because
+/// SwiftUI gestures can't see past their own window.
+final class DraggableKnobView<Content: View>: NSHostingView<Content> {
+    var onClick: () -> Void = {}
+    var onDrop: (NSPoint) -> Void = { _ in }   // screen coordinates
+    private var dragged = false
+
+    override func mouseDown(with event: NSEvent) {
+        dragged = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if !dragged, max(abs(event.deltaX), abs(event.deltaY)) > 2 {
+            dragged = true
+            NSCursor.closedHand.push()
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if dragged {
+            NSCursor.pop()
+            if let window {
+                let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+                onDrop(screenPoint)
+            }
+        } else {
+            onClick()
+        }
+        dragged = false
+    }
+}
+
 /// Invisible, always-active drag handle along the top edge of the window,
 /// so the window can be moved even while the chrome is hidden. Double-click
 /// zooms, like a real titlebar.
@@ -51,6 +85,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private var bookmarksHost: NSHostingView<AnyView>!
     private var skillsHost: NSHostingView<AnyView>!
     private var paletteHost: NSHostingView<AnyView>!
+    private var knobHost: DraggableKnobView<AnyView>!
     private var tabsWindow: NSPanel?
     private var overlayContainer: PassThroughView!
     private var currentWebView: WKWebView?
@@ -101,6 +136,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         // Reveal the chrome briefly on launch, like the Python version.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             self?.setChrome(visible: true)
+            self?.restoreDetachedChromeIfNeeded()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.evaluateSplit()
@@ -442,15 +478,15 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         content.addSubview(dockStrip)
 
         // Always-visible grabber handle beneath the address bar: click to slide
-        // the chrome down out of the way, click again to bring it back. This is
-        // the one visible way to hide the bar — it never auto-hides.
-        let knob = NSHostingView(rootView: AnyView(
-            GrabberHandle(toggle: { [weak self] in self?.toggleChrome() })
-        ))
+        // the chrome down out of the way, click again to bring it back. Drag it
+        // onto the Ai-Ai Tabs window to detach the whole chrome there.
+        knobHost = DraggableKnobView(rootView: AnyView(GrabberHandle()))
+        knobHost.onClick = { [weak self] in self?.toggleChrome() }
+        knobHost.onDrop = { [weak self] screenPoint in self?.handleKnobDrop(at: screenPoint) }
         let knobW: CGFloat = 84, knobH: CGFloat = 22
-        knob.frame = NSRect(x: (bounds.width - knobW) / 2, y: 0, width: knobW, height: knobH)
-        knob.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
-        content.addSubview(knob)
+        knobHost.frame = NSRect(x: (bounds.width - knobW) / 2, y: 0, width: knobW, height: knobH)
+        knobHost.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+        content.addSubview(knobHost)
 
         // Skills palette — interactive (the overlay layer swallows clicks, so
         // the palette needs its own host). Hidden until AI mode with no skill
@@ -519,7 +555,8 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             closeAI: { [weak self] in self?.closeAIDisplay() },
             retryAI: { [weak self] in self?.retryAISanitized() },
             openStanding: { [weak self] in self?.openStandingResult() },
-            openPaused: { [weak self] in self?.openStandingBlock() }
+            openPaused: { [weak self] in self?.openStandingBlock() },
+            reattachChrome: { [weak self] in self?.setChromeDetached(false) }
         )
     }
 
@@ -568,6 +605,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         AppSettings.shared.onChange = { [weak self] in
             self?.tabManager.applyPreferences()
             self?.evaluateSplit()
+            self?.applyTopBarSetting()
         }
         tabManager.startRotTimer()
     }
@@ -603,9 +641,14 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     func setChrome(visible: Bool) {
         guard chrome.chromeVisible != visible else { return }
         if visible {
-            topStrip.isHidden = false
-            dockStrip.isHidden = false
-            setTrafficLights(hidden: false)
+            // The top capsule (and the traffic lights that sit on it) can be
+            // switched off entirely in settings; the dock stays in the main
+            // window unless the chrome is detached to the tabs window.
+            if AppSettings.shared.showTopBar {
+                topStrip.isHidden = false
+                setTrafficLights(hidden: false)
+            }
+            if !chrome.chromeDetached { dockStrip.isHidden = false }
             // One runloop turn so SwiftUI animates from the hidden offset.
             DispatchQueue.main.async { [weak self] in
                 self?.chrome.chromeVisible = true
@@ -619,6 +662,15 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                 self.dockStrip.isHidden = true
             }
         }
+    }
+
+    /// Re-apply the top-bar setting to the current chrome state (settings
+    /// toggles fire while the chrome may be visible).
+    private func applyTopBarSetting() {
+        guard chrome.chromeVisible else { return }
+        let show = AppSettings.shared.showTopBar
+        topStrip.isHidden = !show
+        setTrafficLights(hidden: !show)
     }
 
     func toggleChrome() {
@@ -646,8 +698,45 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             tabManager.refreshPanelSnapshots()
             panel.orderFront(nil)   // moveToActiveSpace → opens on the browser's Space
         } else {
+            // Never leave the browser with no address bar anywhere: closing
+            // the tabs window sends a detached chrome home first.
+            if chrome.chromeDetached { setChromeDetached(false) }
             tabsWindow?.orderOut(nil)
         }
+    }
+
+    // MARK: - Detachable chrome (experiment): the dock moves to the tabs window
+
+    private static let detachedKey = "chromeDetached"
+
+    /// The grabber was dragged and released — if it landed on the tabs
+    /// window, move the chrome there.
+    private func handleKnobDrop(at screenPoint: NSPoint) {
+        guard let panel = tabsWindow, panel.isVisible,
+              panel.frame.contains(screenPoint) else { return }
+        setChromeDetached(true)
+    }
+
+    func setChromeDetached(_ detached: Bool) {
+        guard chrome.chromeDetached != detached else { return }
+        chrome.chromeDetached = detached
+        UserDefaults.standard.set(detached, forKey: Self.detachedKey)
+        if detached {
+            dockStrip.isHidden = true
+            knobHost.isHidden = true
+            chrome.showToast("The bar lives in the Ai-Ai Tabs window now")
+        } else {
+            knobHost.isHidden = false
+            if chrome.chromeVisible { dockStrip.isHidden = false }
+            chrome.showToast("The bar is back in the browser window")
+        }
+    }
+
+    /// On launch, restore the detached layout if that's how the user left it.
+    private func restoreDetachedChromeIfNeeded() {
+        guard UserDefaults.standard.bool(forKey: Self.detachedKey) else { return }
+        chrome.tabsPanelVisible = true   // opens the panel via the sink
+        setChromeDetached(true)
     }
 
     private func makeTabsWindow() -> NSPanel {
@@ -1102,6 +1191,15 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     // address bar ready to type; pressing again hides it and returns focus
     // to the page.
     @objc func toggleChromeAction(_ sender: Any?) {
+        // Detached: the bar lives in the tabs window — Cmd+B raises it and
+        // puts the cursor in its address field instead of toggling anything.
+        if chrome.chromeDetached {
+            if let panel = tabsWindow {
+                panel.makeKeyAndOrderFront(nil)
+                chrome.urlBarFocusToken += 1
+            }
+            return
+        }
         if chrome.chromeVisible {
             if chrome.findMode { exitFindMode() }
             setChrome(visible: false)

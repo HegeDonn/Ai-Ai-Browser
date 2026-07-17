@@ -3,7 +3,7 @@ import AppKit
 
 // MARK: - Colors
 
-private enum Palette {
+enum Palette {   // shared with TabPreviewPanel's detached dock bar
     // Same translucent black as the F1 help overlay.
     static let dock = Color.black.opacity(0.78)
     static let inset = Color.white.opacity(0.08)
@@ -184,24 +184,22 @@ struct DockView: View {
 }
 
 /// The always-visible pull handle beneath the address bar. Click to slide the
-/// chrome down out of the way; click again to bring it back. The bar no longer
-/// auto-hides — this little grabber is the one, visible way to tuck it away.
+/// chrome down out of the way; click again to bring it back; DRAG it onto the
+/// Ai-Ai Tabs window to move the whole chrome there. Visual only — clicks and
+/// drags are handled by the AppKit hosting view (DraggableKnobView), which can
+/// track the mouse across windows.
 struct GrabberHandle: View {
-    let toggle: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        Button(action: toggle) {
-            RoundedRectangle(cornerRadius: 2.5)
-                .fill(Color.white.opacity(hovering ? 0.95 : 0.75))
-                .frame(width: 34, height: 4)
-                .frame(width: 54, height: 15)
-                .aiaiGlass(Capsule(), tint: 0.4)
-                .frame(width: 84, height: 22)   // generous, forgiving hit area
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        RoundedRectangle(cornerRadius: 2.5)
+            .fill(Color.white.opacity(hovering ? 0.95 : 0.75))
+            .frame(width: 34, height: 4)
+            .frame(width: 54, height: 15)
+            .aiaiGlass(Capsule(), tint: 0.4)
+            .frame(width: 84, height: 22)   // generous, forgiving hit area
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
     }
 }
 
@@ -1302,6 +1300,9 @@ struct SettingsPanelView: View {
                     cycleButton("›") { cyclePlayerChoice(1) }
                 }
             }
+            toggleRow("Top title bar",
+                      note: "The floating capsule with the page title. Off means just the page.",
+                      isOn: $settings.showTopBar)
             toggleRow("Ultrawide split view",
                       note: "Show two sites side by side when the window is very wide.",
                       isOn: $settings.ultrawideSplit)
