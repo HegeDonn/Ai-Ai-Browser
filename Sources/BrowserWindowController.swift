@@ -595,11 +595,14 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .store(in: &cancellables)
         // The palette host now holds every AI surface (palette, answer card,
         // standing peek, guardrail retry), so it's shown whenever any of them
-        // is active — and it catches clicks the whole time.
-        Publishers.CombineLatest3(chrome.$aiMode, chrome.$standingActive, chrome.$aiGuardrail)
+        // is active — and it catches clicks the whole time. When the chrome is
+        // detached, all AI surfaces render in the tabs-window cockpit instead,
+        // so the page stays untouched.
+        Publishers.CombineLatest4(chrome.$aiMode, chrome.$standingActive,
+                                  chrome.$aiGuardrail, chrome.$chromeDetached)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] mode, standing, guardrail in
-                self?.paletteHost?.isHidden = !(mode || standing || guardrail)
+            .sink { [weak self] mode, standing, guardrail, detached in
+                self?.paletteHost?.isHidden = detached || !(mode || standing || guardrail)
             }
             .store(in: &cancellables)
         AppSettings.shared.onChange = { [weak self] in
@@ -644,7 +647,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             // The top capsule (and the traffic lights that sit on it) can be
             // switched off entirely in settings; the dock stays in the main
             // window unless the chrome is detached to the tabs window.
-            if AppSettings.shared.showTopBar {
+            if AppSettings.shared.showTopBar && !chrome.chromeDetached {
                 topStrip.isHidden = false
                 setTrafficLights(hidden: false)
             }
@@ -668,7 +671,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     /// toggles fire while the chrome may be visible).
     private func applyTopBarSetting() {
         guard chrome.chromeVisible else { return }
-        let show = AppSettings.shared.showTopBar
+        let show = AppSettings.shared.showTopBar && !chrome.chromeDetached
         topStrip.isHidden = !show
         setTrafficLights(hidden: !show)
     }
@@ -722,12 +725,22 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         chrome.chromeDetached = detached
         UserDefaults.standard.set(detached, forKey: Self.detachedKey)
         if detached {
+            // All the magic lives in the tabs window now — the browser window
+            // shows nothing but the page (top bar and lights included).
             dockStrip.isHidden = true
             knobHost.isHidden = true
+            topStrip.isHidden = true
+            setTrafficLights(hidden: true)
             chrome.showToast("The bar lives in the Ai-Ai Tabs window now")
         } else {
             knobHost.isHidden = false
-            if chrome.chromeVisible { dockStrip.isHidden = false }
+            if chrome.chromeVisible {
+                dockStrip.isHidden = false
+                if AppSettings.shared.showTopBar {
+                    topStrip.isHidden = false
+                    setTrafficLights(hidden: false)
+                }
+            }
             chrome.showToast("The bar is back in the browser window")
         }
     }

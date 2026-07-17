@@ -70,8 +70,13 @@ struct URLBarField: NSViewRepresentable {
             ]
         )
 
-        // Don't stomp the text while the user is editing.
-        if field.currentEditor() == nil {
+        // Don't stomp the text while the user is editing — EXCEPT when the
+        // shown tab itself changed (card click in the tabs window while the
+        // field held focus): a stale URL over the new page is worse than a
+        // dropped edit.
+        let tabChanged = coordinator.lastTabID != tab.id
+        coordinator.lastTabID = tab.id
+        if field.currentEditor() == nil || (tabChanged && !modal) {
             field.stringValue = modal ? "" : displayURL(tab.urlString)
         }
 
@@ -96,6 +101,9 @@ struct URLBarField: NSViewRepresentable {
 
         var chrome: ChromeModel
         var lastFocusToken = 0
+        /// The tab whose URL the field last showed — a change forces a text
+        /// sync even mid-edit (see updateNSView).
+        var lastTabID: UUID?
         /// The text the user actually typed (pre-completion), to tell
         /// forward typing apart from deleting.
         private var typedText = ""

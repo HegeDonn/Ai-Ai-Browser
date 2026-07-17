@@ -133,22 +133,17 @@ struct DockView: View {
                     }
                     Spacer(minLength: 0)
                 }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(Palette.inset))
-            .overlay(alignment: .trailing) {
-                // The AI chip sits in the bar's empty space. It steps aside
-                // while typing / in AI mode, and only appears when AI can help:
-                // either a background result is ready, or the model's available
-                // and the page has content worth asking about.
+                // The AI chip is a row member (not an overlay) so a long URL
+                // truncates before it instead of running underneath it.
                 if !chrome.aiMode, !chrome.urlBarEditing, chrome.pathSuggestions.isEmpty,
                    chrome.standingReady || chrome.standingPaused
                        || (chrome.aiAvailable && chrome.pageAIUsable) {
                     AIInvite(chrome: chrome)
-                        .padding(.trailing, 8)
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(Palette.inset))
             .layoutPriority(1)
 
             // Pills and the /tabs slit show the same thing — never both.

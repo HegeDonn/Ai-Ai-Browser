@@ -35,11 +35,15 @@ struct TabsWindowView: View {
             // Experiment: the detached chrome — the address bar docked at the
             // bottom of this window, leaving the browser window completely open.
             if chrome.chromeDetached, let tab = tabs.currentTab {
-                DetachedDockBar(tab: tab, tabs: tabs, chrome: chrome)
-                    .padding(.horizontal, 8)
+                DetachedCockpit(tab: tab, tabs: tabs, chrome: chrome)
+                    .padding(.horizontal, 10)
                     .padding(.bottom, 8)
             }
         }
+        // One continuous Liquid Glass sheet for the whole window — the slit
+        // and the cockpit share it, so the cockpit reads as part of the
+        // window rather than a separate bar floating below it.
+        .glassEffect(.regular.tint(.black.opacity(0.4)), in: Rectangle())
         .ignoresSafeArea()
         .onReceive(tick) { t in
             // The panel is hidden with orderOut, never destroyed, so this
@@ -83,9 +87,6 @@ struct TabsWindowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .coordinateSpace(name: "slit")
             .onPreferenceChange(CardFrameKey.self) { frames = $0 }
-            // Same Liquid Glass as the address bar — here it blurs the
-            // desktop behind the floating window for real.
-            .glassEffect(.regular.tint(.black.opacity(0.4)), in: Rectangle())
 
             // Title bar: close dot at left, playful name centered.
             HStack(spacing: 6) {
@@ -170,46 +171,165 @@ struct TabsWindowView: View {
     }
 }
 
-/// The detached chrome: a compact address bar living at the bottom of the
-/// tabs window while chromeDetached is on. Same field, nav buttons and AI
-/// chip as the main dock, squeezed for a narrow panel. The return button
-/// sends the bar back to the browser window.
-struct DetachedDockBar: View {
+/// The detached chrome, redesigned for a narrow, tall window: a stacked
+/// cockpit at the bottom of the tabs window. AI output and the skills grid
+/// render *here* (not over the page), the address line gets a full row of
+/// its own, and back/forward is dropped — swipe gestures and the page cover
+/// that. The return button sends the bar home to the browser window.
+struct DetachedCockpit: View {
     @ObservedObject var tab: BrowserTab
     @ObservedObject var tabs: TabManager
     @ObservedObject var chrome: ChromeModel
 
     var body: some View {
-        HStack(spacing: 6) {
-            NavButtons(tab: tab, chrome: chrome)
-            HStack(spacing: 6) {
-                URLBarField(tab: tab, chrome: chrome)
-                    .frame(height: 20)
+        VStack(spacing: 8) {
+            if chrome.aiGuardrail {
+                guardrailCard.padding(10).background(sectionFrame)
+            } else if chrome.aiBusy || !(chrome.aiAnswer ?? "").isEmpty {
+                answerCard.padding(10).background(sectionFrame)
+            } else if chrome.aiMode {
+                skillsGrid.padding(10).background(sectionFrame)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(Palette.inset))
-            .overlay(alignment: .trailing) {
-                if !chrome.aiMode, !chrome.urlBarEditing, chrome.pathSuggestions.isEmpty,
-                   chrome.standingReady || chrome.standingPaused
-                       || (chrome.aiAvailable && chrome.pageAIUsable) {
-                    AIInvite(chrome: chrome)
-                        .padding(.trailing, 6)
+            addressRow
+            // The same grabber you dragged out of the browser — click it to
+            // send the bar home. One handle, one meaning, both directions.
+            GrabberHandle()
+                .contentShape(Rectangle())
+                .onTapGesture { chrome.actions.reattachChrome() }
+                .help("Click to move the bar back to the browser window")
+        }
+    }
+
+    /// The same framed-group look the tab pairs use, so the cockpit reads as
+    /// one more group in the slit, not a foreign widget.
+    private var sectionFrame: some View {
+        RoundedRectangle(cornerRadius: 14)
+            .fill(.white.opacity(0.05))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(.white.opacity(0.12), lineWidth: 1)
+            )
+    }
+
+    // One full-width line just for the address (plus the picked-skill token
+    // and the AI chip, exactly like the main dock's bar).
+    private var addressRow: some View {
+        HStack(spacing: 6) {
+            if chrome.aiMode, let skill = chrome.selectedSkill {
+                SelectedSkillToken(name: skill.name, color: skillColor(skill)) {
+                    withAnimation(.easeOut(duration: 0.2)) { chrome.selectedSkill = nil }
+                    chrome.urlBarFocusToken += 1
                 }
             }
-            // Send the bar home to the browser window.
-            Button { chrome.actions.reattachChrome() } label: {
-                Image(systemName: "arrow.uturn.left")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.7))
-                    .frame(width: 26, height: 26)
-                    .background(Circle().fill(Color.white.opacity(0.1)))
+            URLBarField(tab: tab, chrome: chrome)
+                .frame(height: 20)
+            // Row member, not overlay — the URL truncates before the chip.
+            if !chrome.aiMode, !chrome.urlBarEditing,
+               chrome.standingReady || chrome.standingPaused
+                   || (chrome.aiAvailable && chrome.pageAIUsable) {
+                AIInvite(chrome: chrome)
             }
-            .buttonStyle(.plain)
-            .help("Move the bar back to the browser window")
         }
-        .padding(8)
-        .aiaiGlass(RoundedRectangle(cornerRadius: 14), tint: 0.45)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Capsule().fill(Palette.inset))
+        .padding(6)
+        .background(sectionFrame)
+    }
+
+    // Compact skills palette, wrapping to the window's width.
+    private var skillsGrid: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("skills")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.5))
+                Spacer()
+                Text("esc to leave")
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.35))
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 86), spacing: 6, alignment: .leading)],
+                      alignment: .leading, spacing: 6) {
+                ForEach(Array(chrome.skills.enumerated()), id: \.element.id) { index, skill in
+                    SkillChip(skill: skill,
+                              color: pillColors[index % pillColors.count],
+                              selected: false) {
+                        withAnimation(.easeOut(duration: 0.2)) { chrome.selectedSkill = skill }
+                        chrome.urlBarFocusToken += 1
+                    }
+                }
+            }
+        }
+    }
+
+    // The AI's answer, right here in the cockpit — not over the page.
+    private var answerCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                if let mascot = mascotNSImage {
+                    Image(nsImage: mascot).resizable().scaledToFit().frame(width: 16, height: 16)
+                }
+                Text(chrome.standingActive && !chrome.standingSkillName.isEmpty
+                        ? chrome.standingSkillName
+                        : (chrome.selectedSkill?.name ?? "Ai-Ai"))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white)
+                if chrome.aiBusy {
+                    Text("thinking…")
+                        .font(.system(size: 10))
+                        .foregroundColor(.white.opacity(0.5))
+                }
+                Spacer(minLength: 0)
+                Button { chrome.actions.closeAI() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.white.opacity(0.55))
+                }
+                .buttonStyle(.plain)
+            }
+            if let answer = chrome.aiAnswer, !answer.isEmpty {
+                ScrollView(.vertical, showsIndicators: false) {
+                    Text(answer)
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.92))
+                        .lineSpacing(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+    }
+
+    // Apple's guardrail block, compact — same honesty, smaller footprint.
+    private var guardrailCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Blocked by Apple's on-device safety filter")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.white)
+            HStack(spacing: 8) {
+                Button { chrome.actions.retryAI() } label: {
+                    Text("Retry without flagged words")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.black.opacity(0.85))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Capsule().fill(Palette.accent))
+                }
+                .buttonStyle(.plain)
+                Button("Give up") { chrome.actions.closeAI() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.5))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func skillColor(_ skill: Skill) -> Color {
+        if let i = chrome.skills.firstIndex(where: { $0.id == skill.id }) {
+            return pillColors[i % pillColors.count]
+        }
+        return pillColors[0]
     }
 }
 
