@@ -716,13 +716,15 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     /// the chrome moves there. No tabs window open: pulling the hinge out
     /// means "give me the cockpit" — the tabs window opens with the bar in it.
     private func handleKnobDrop(at screenPoint: NSPoint) {
-        if let panel = tabsWindow, panel.isVisible {
-            guard panel.frame.contains(screenPoint) else { return }   // missed → no-op
-            setChromeDetached(true)
-        } else {
+        // Any drop that leaves the browser window means "give me the cockpit":
+        // onto the tabs window, or just flung off the bottom edge by muscle
+        // memory. The tabs window opens if it wasn't already. Released back
+        // inside the browser window → a change of mind, no-op.
+        guard !window.frame.contains(screenPoint) else { return }
+        if tabsWindow?.isVisible != true {
             chrome.tabsPanelVisible = true   // opens the panel via the sink
-            setChromeDetached(true)
         }
+        setChromeDetached(true)
     }
 
     func setChromeDetached(_ detached: Bool) {
