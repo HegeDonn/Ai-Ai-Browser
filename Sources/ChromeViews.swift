@@ -1498,6 +1498,61 @@ struct ProgressLine: View {
 
 // MARK: - Help overlay (F1)
 
+/// A lightweight markdown renderer for AI answers: handles `#`/`##` headings,
+/// `-`/`*` bullets, and inline **bold** / *italic* / `code`. Enough for what
+/// the on-device model produces, without a full markdown engine.
+struct MarkdownText: View {
+    let raw: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                lineView(line)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var lines: [String] {
+        raw.components(separatedBy: "\n")
+    }
+
+    @ViewBuilder
+    private func lineView(_ line: String) -> some View {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            Color.clear.frame(height: 2)
+        } else if let heading = headingBody(trimmed) {
+            inline(heading).font(.system(size: 13.5, weight: .bold))
+        } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+            HStack(alignment: .top, spacing: 6) {
+                Text("•").foregroundColor(.white.opacity(0.5))
+                inline(String(trimmed.dropFirst(2)))
+                Spacer(minLength: 0)
+            }
+        } else {
+            inline(trimmed)
+        }
+    }
+
+    private func headingBody(_ s: String) -> String? {
+        for prefix in ["### ", "## ", "# "] where s.hasPrefix(prefix) {
+            return String(s.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    /// Inline markdown (bold/italic/code) for one line.
+    private func inline(_ s: String) -> Text {
+        if let attributed = try? AttributedString(
+            markdown: s,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            return Text(attributed)
+        }
+        return Text(s)
+    }
+}
+
 /// The help panel: ask the on-device assistant about Ai-Ai (answers grounded
 /// strictly in help-guide.md), with the keyboard-shortcuts reference below.
 struct HelpView: View {
@@ -1621,14 +1676,20 @@ struct HelpView: View {
     private func bubble(_ message: HelpMessage) -> some View {
         HStack {
             if message.isUser { Spacer(minLength: 40) }
-            Text(message.text.isEmpty ? " " : message.text)
-                .font(.system(size: 12.5))
-                .foregroundColor(message.isUser ? .black.opacity(0.85) : .white.opacity(0.92))
-                .lineSpacing(2)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 12)
-                    .fill(message.isUser ? Palette.accent : Color.white.opacity(0.08)))
-                .frame(maxWidth: 300, alignment: message.isUser ? .trailing : .leading)
+            Group {
+                if message.isUser {
+                    Text(message.text.isEmpty ? " " : message.text)
+                } else {
+                    MarkdownText(raw: message.text.isEmpty ? " " : message.text)
+                }
+            }
+            .font(.system(size: 12.5))
+            .foregroundColor(message.isUser ? .black.opacity(0.85) : .white.opacity(0.92))
+            .lineSpacing(2)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 12)
+                .fill(message.isUser ? Palette.accent : Color.white.opacity(0.08)))
+            .frame(maxWidth: 300, alignment: message.isUser ? .trailing : .leading)
             if !message.isUser { Spacer(minLength: 40) }
         }
     }
