@@ -82,7 +82,7 @@ Remembering a site does not grant it pop-ups; pop-ups are blocked by default.
 ## Tabs
 
 - **New tab:** Cmd+T. **Close tab:** Cmd+W. **Next/previous tab:** Ctrl+Tab / Ctrl+Shift+Tab.
-- **The timer / clock on a tab (tab rot).** The little pizza-slice clock on a tab is a countdown timer. A tab you leave unused for 20 minutes quietly closes itself, so open tabs don't pile up and you never have to tidy them — that is why the timer is there. Remembered sites, the start page, and paused tabs never rot and show no clock. Click the clock, or type `/pause`, to stop a tab's timer; `/resume` starts it again.
+- **The timer / clock on a tab (tab rot).** The little pizza-slice clock on a tab is a countdown timer. A tab you leave unused for 20 minutes quietly closes itself, so open tabs don't pile up and you never have to tidy them — that is why the timer is there. There are three ways to stop a tab's timer: click the clock on the tab, type `/pause`, or `/remember` the site — remembered sites (and the start page) never rot and show no clock. `/resume` starts a paused timer again.
 - **The Ai-Ai Tabs window:** a floating window showing a preview card of every tab. Click a card to jump to it. Drag cards to reorder. It follows you between Spaces. There are two ways to open it: type `/tabs`, or drag the grabber (the little handle under the address bar) out of the browser window (see "The grabber" below).
 
 ---
