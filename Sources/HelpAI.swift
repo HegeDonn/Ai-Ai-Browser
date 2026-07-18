@@ -68,9 +68,14 @@ enum HelpAI {
             Follow these rules exactly:
             - If the answer is in the documentation, answer briefly and directly, \
             in a sentence or two or a short list.
-            - If the documentation does NOT cover the question, reply exactly: \
-            "I don't have information about that." Do not guess, do not invent \
-            features, do not use outside knowledge about other browsers.
+            - The user may use different words than the documentation (for \
+            example "timer" or "clock" for tab rot, "save" for remember, "close \
+            itself" for rotting). If the documentation covers the topic under \
+            ANY wording, answer from it — match the meaning, not the exact word.
+            - Only if the documentation genuinely does not mention the topic at \
+            all, reply exactly: "I don't have information about that." Do not \
+            guess, do not invent features, do not use outside knowledge about \
+            other browsers.
             - Never describe a feature that is not in the documentation.
             - A short conversation may be provided for context (e.g. the user \
             asks "why?" about the previous topic). Use it to understand the \
