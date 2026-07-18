@@ -602,7 +602,11 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visible in
                 self?.helpHost.isHidden = !visible
-                if !visible { self?.chrome.helpMessages = []; self?.chrome.helpBusy = false }
+                if !visible {
+                    self?.chrome.helpMessages = []
+                    self?.chrome.helpBusy = false
+                    HelpAI.reset()   // fresh conversation next open
+                }
             }
             .store(in: &cancellables)
         chrome.$tabsPanelVisible
@@ -1092,12 +1096,12 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private func askHelp(_ question: String) {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !chrome.helpBusy else { return }
-        let priorHistory = chrome.helpMessages   // context before this turn
         chrome.helpMessages.append(HelpMessage(isUser: true, text: q))
         let assistantIndex = chrome.helpMessages.count
         chrome.helpMessages.append(HelpMessage(isUser: false, text: ""))
         chrome.helpBusy = true
-        HelpAI.ask(question: q, history: priorHistory,
+        // Memory lives in HelpAI's persistent session, not passed in here.
+        HelpAI.ask(question: q,
                    onUpdate: { [weak self] partial in
                        guard let self,
                              self.chrome.helpMessages.indices.contains(assistantIndex) else { return }
