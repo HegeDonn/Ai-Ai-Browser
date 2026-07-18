@@ -313,17 +313,13 @@ final class SmartTextField: NSTextField {
     }
 
     override func mouseDown(with event: NSEvent) {
-        // The click that focuses the field selects the whole URL (Safari-style)
-        // so you can type a new address — or a command like "/ai" — straight
-        // away without selecting first. A click while already editing behaves
-        // normally (positions the caret / drag-selects).
-        let wasEditing = currentEditor() != nil
+        // Clicking the address bar selects the whole URL (Safari-style) so you
+        // can immediately type a new address or a "/ai" command. The field
+        // almost always already holds focus here, so a "select on first focus"
+        // check never fires — we let super place the caret, then select all.
         super.mouseDown(with: event)
-        if !wasEditing {
-            DispatchQueue.main.async { [weak self] in
-                self?.currentEditor()?.selectAll(nil)
-            }
-        }
+        if currentEditor() == nil { window?.makeFirstResponder(self) }
+        currentEditor()?.selectAll(nil)
     }
 }
 
