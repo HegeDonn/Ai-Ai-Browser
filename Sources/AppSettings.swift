@@ -57,12 +57,6 @@ final class AppSettings: ObservableObject {
     @Published var showTopBar: Bool {
         didSet { save("showTopBar", showTopBar); onChange?() }
     }
-    /// Experimental: use Apple's "permissive content transformations" guardrail
-    /// mode for the on-device AI, so ordinary pages (news, etc.) get blocked as
-    /// "unsafe" less often. Does not disable Apple's core safety filter.
-    @Published var permissiveAI: Bool {
-        didSet { save("permissiveAI", permissiveAI) }
-    }
     // Ultrawide split view: two sites side by side when the window is very
     // wide. Optional, on by default, tunable threshold.
     @Published var ultrawideSplit: Bool {
@@ -83,7 +77,6 @@ final class AppSettings: ObservableObject {
             "blockPopups": true,
             "warnFraudulentSites": true,
             "showTopBar": false,
-            "permissiveAI": false,
             "ultrawideSplit": true,
             "splitAspectRatio": 2.4,
         ])
@@ -91,7 +84,6 @@ final class AppSettings: ObservableObject {
         blockPopups = defaults.bool(forKey: "blockPopups")
         warnFraudulentSites = defaults.bool(forKey: "warnFraudulentSites")
         showTopBar = defaults.bool(forKey: "showTopBar")
-        permissiveAI = defaults.bool(forKey: "permissiveAI")
         ultrawideSplit = defaults.bool(forKey: "ultrawideSplit")
         splitAspectRatio = defaults.double(forKey: "splitAspectRatio")
         searchEngine = SearchEngine(rawValue: defaults.string(forKey: "searchEngine") ?? "") ?? .qwant

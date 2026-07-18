@@ -1195,9 +1195,6 @@ struct SettingsPanelView: View {
             toggleRow("Warn about fraudulent websites",
                       note: nil,
                       isOn: $settings.warnFraudulentSites)
-            toggleRow("Experimental — fewer AI safety blocks",
-                      note: "Uses Apple's permissive mode so ordinary pages get falsely blocked as “unsafe” less often. Core safety still applies.",
-                      isOn: $settings.permissiveAI)
             infoRow("Third-party cookies", value: "always blocked")
             footnote("Everything else is wiped when a tab closes or Ai-Ai quits.")
         }

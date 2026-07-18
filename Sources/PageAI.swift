@@ -49,14 +49,13 @@ enum PageAI {
     }
 
     #if canImport(FoundationModels)
-    /// The model to use, honoring the experimental "permissive AI" setting.
-    /// Permissive mode uses Apple's relaxed content-transformation guardrails so
-    /// ordinary pages get falsely blocked as "unsafe" less often.
+    /// The model for all AI in Ai-Ai. Guardrails are down by default — Apple's
+    /// permissive content-transformation mode — so ordinary pages (news, etc.)
+    /// don't get falsely blocked as "unsafe". Apple's core safety filter still
+    /// applies; that can never be turned off, and we don't try to.
     @available(macOS 26.0, *)
     static func model() -> SystemLanguageModel {
-        let guardrails: SystemLanguageModel.Guardrails =
-            AppSettings.shared.permissiveAI ? .permissiveContentTransformations : .default
-        return SystemLanguageModel(useCase: .general, guardrails: guardrails)
+        SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
     }
 
     /// How many characters of page text to send, derived from the model's own
