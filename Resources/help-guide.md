@@ -83,7 +83,7 @@ Remembering a site does not grant it pop-ups; pop-ups are blocked by default.
 
 - **New tab:** Cmd+T. **Close tab:** Cmd+W. **Next/previous tab:** Ctrl+Tab / Ctrl+Shift+Tab.
 - **The timer / clock on a tab (tab rot).** The little pizza-slice clock on a tab is a countdown timer. A tab you leave unused for 20 minutes quietly closes itself, so open tabs don't pile up and you never have to tidy them — that is why the timer is there. Remembered sites, the start page, and paused tabs never rot and show no clock. Click the clock, or type `/pause`, to stop a tab's timer; `/resume` starts it again.
-- **The Ai-Ai Tabs window (`/tabs`):** a floating window showing a preview card of every tab. Click a card to jump to it. Drag cards to reorder. It follows you between Spaces.
+- **The Ai-Ai Tabs window:** a floating window showing a preview card of every tab. Click a card to jump to it. Drag cards to reorder. It follows you between Spaces. There are two ways to open it: type `/tabs`, or drag the grabber (the little handle under the address bar) out of the browser window (see "The grabber" below).
 
 ---
 
@@ -106,9 +106,14 @@ The AI runs entirely on your Mac using Apple's on-device model. No cloud, no API
 
 ---
 
-## Detachable chrome (v1.4)
+## The grabber, and detaching the address bar (v1.4)
 
-The little handle (grabber) below the address bar can be dragged out of the browser window. Doing so moves the whole address bar into the Ai-Ai Tabs window, leaving the browser window showing only the page. Click the grabber in the tabs window to send the bar back. The top title bar is off by default and can be turned on in `/settings`.
+Under the address bar is a small handle called the **grabber** (some people call it the hinge or pill). You can:
+
+- **Click it** to slide the address bar down out of the way, and click again to bring it back.
+- **Drag it out of the browser window.** This opens the Ai-Ai Tabs window (if it isn't already open) and moves the whole address bar into that window, leaving the browser window showing only the page. So dragging the grabber out is a second way to open the Ai-Ai Tabs window. Click the grabber inside the tabs window to send the bar back to the browser.
+
+The top title bar is off by default and can be turned on in `/settings`.
 
 ---
 

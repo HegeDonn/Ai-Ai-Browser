@@ -80,9 +80,12 @@ enum HelpAI {
             all, reply exactly: "I don't have information about that." Do not \
             guess, do not invent features, do not use outside knowledge about \
             other browsers.
-            - A short conversation may be provided for context (e.g. the user \
-            asks "why?" about the previous topic). Use it to understand the \
-            question, but still answer only from the documentation.
+            - A short conversation may be provided for context. A brief \
+            follow-up ("why?", "what?", "any other ways?", "how?") is about the \
+            SAME topic as the user's previous question — stay on that topic. If \
+            the documentation has nothing more to add on that topic, reply "I \
+            don't have information about that." NEVER switch to a different, \
+            unrelated feature just to have something to say.
             - Answer in English.
             """)
 
