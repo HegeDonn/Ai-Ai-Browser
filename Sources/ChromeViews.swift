@@ -930,9 +930,8 @@ struct OverlayView: View {
             // (The AI answer card, palette and guardrail retry all live in the
             // interactive palette host now, so they catch clicks instead of
             // letting them fall through to the page.)
-            if chrome.helpVisible {
-                HelpOverlayView()
-            }
+            // (Help moved to its own interactive host — HelpView — since it
+            // now has an ask field.)
             if chrome.showLeaveHint {
                 VStack {
                     Spacer()
@@ -1196,6 +1195,9 @@ struct SettingsPanelView: View {
             toggleRow("Warn about fraudulent websites",
                       note: nil,
                       isOn: $settings.warnFraudulentSites)
+            toggleRow("Experimental — fewer AI safety blocks",
+                      note: "Uses Apple's permissive mode so ordinary pages get falsely blocked as “unsafe” less often. Core safety still applies.",
+                      isOn: $settings.permissiveAI)
             infoRow("Third-party cookies", value: "always blocked")
             footnote("Everything else is wiped when a tab closes or Ai-Ai quits.")
         }
@@ -1499,7 +1501,146 @@ struct ProgressLine: View {
 
 // MARK: - Help overlay (F1)
 
-struct HelpOverlayView: View {
+/// The help panel: ask the on-device assistant about Ai-Ai (answers grounded
+/// strictly in help-guide.md), with the keyboard-shortcuts reference below.
+struct HelpView: View {
+    @ObservedObject var chrome: ChromeModel
+    @State private var question = ""
+    @FocusState private var asking: Bool
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { chrome.helpVisible = false }
+            HStack(spacing: 0) {
+                shortcutsColumn
+                Divider().overlay(Color.white.opacity(0.12))
+                chatColumn
+            }
+            .frame(width: 720, height: 520)
+            .aiaiGlass(RoundedRectangle(cornerRadius: 20), tint: 0.6)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // Left: the full shortcuts reference, all visible, no scrolling.
+    private var shortcutsColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Keyboard shortcuts")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(.white)
+                .padding(.bottom, 12)
+            ForEach(HelpView.shortcuts, id: \.0) { key, description in
+                HStack {
+                    Text(key)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundColor(Color(red: 0.78, green: 0.67, blue: 1.0))
+                        .frame(width: 96, alignment: .leading)
+                    Text(description)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.white.opacity(0.6))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 3.5)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .frame(width: 320)
+    }
+
+    // Right: the AI help chat. Only this content scrolls.
+    private var chatColumn: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                if let mascot = mascotNSImage {
+                    Image(nsImage: mascot).resizable().scaledToFit().frame(width: 20, height: 20)
+                }
+                Text("Ask about Ai-Ai")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer()
+                Text("esc to close")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.35))
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if chrome.helpMessages.isEmpty {
+                            Text("Ask anything about Ai-Ai — how it works, or why. I only answer from the help guide, so I'll say when I don't know.")
+                                .font(.system(size: 12))
+                                .foregroundColor(.white.opacity(0.45))
+                                .padding(.top, 4)
+                        }
+                        ForEach(chrome.helpMessages) { message in
+                            bubble(message)
+                        }
+                        if chrome.helpBusy {
+                            Text("thinking…")
+                                .font(.system(size: 11)).foregroundColor(.white.opacity(0.5))
+                        }
+                        Color.clear.frame(height: 1).id("bottom")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onChange(of: chrome.helpMessages.last?.text) { _, _ in
+                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            HStack(spacing: 8) {
+                TextField("", text: $question,
+                          prompt: Text("How is remember different from a bookmark?")
+                            .foregroundColor(.white.opacity(0.4)))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundColor(.white)
+                    .focused($asking)
+                    .onSubmit { run() }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Capsule().fill(Color(white: 0.16)))
+                Button { run() } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.black.opacity(0.8))
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Palette.accent))
+                }
+                .buttonStyle(.plain)
+                .disabled(chrome.helpBusy)
+            }
+        }
+        .padding(16)
+        .frame(width: 400)
+        .onAppear { asking = true }
+    }
+
+    private func bubble(_ message: HelpMessage) -> some View {
+        HStack {
+            if message.isUser { Spacer(minLength: 40) }
+            Text(message.text.isEmpty ? " " : message.text)
+                .font(.system(size: 12.5))
+                .foregroundColor(message.isUser ? .black.opacity(0.85) : .white.opacity(0.92))
+                .lineSpacing(2)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 12)
+                    .fill(message.isUser ? Palette.accent : Color.white.opacity(0.08)))
+                .frame(maxWidth: 300, alignment: message.isUser ? .trailing : .leading)
+            if !message.isUser { Spacer(minLength: 40) }
+        }
+    }
+
+    private func run() {
+        chrome.actions.askHelp(question)
+        question = ""
+    }
+
     static let shortcuts: [(String, String)] = [
         ("⌘ B", "Toolbar — type, hit ⏎"),
         ("⌘ T", "New tab"),
@@ -1522,32 +1663,4 @@ struct HelpOverlayView: View {
         ("F1", "Toggle this help"),
         ("⌘ Q", "Quit"),
     ]
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text("Keyboard Shortcuts")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundColor(.white)
-                .padding(.top, 22)
-                .padding(.bottom, 16)
-
-            ForEach(Self.shortcuts, id: \.0) { key, description in
-                HStack {
-                    Text(key)
-                        .font(.system(size: 13, design: .monospaced))
-                        .foregroundColor(Color(red: 0.78, green: 0.67, blue: 1.0))
-                        .frame(width: 130, alignment: .leading)
-                    Text(description)
-                        .font(.system(size: 13))
-                        .foregroundColor(.white.opacity(0.6))
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 30)
-                .padding(.vertical, 6)
-            }
-            Spacer().frame(height: 20)
-        }
-        .frame(width: 420)
-        .aiaiGlass(RoundedRectangle(cornerRadius: 20), tint: 0.6)
-    }
 }

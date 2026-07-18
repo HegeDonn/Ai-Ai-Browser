@@ -84,6 +84,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private var settingsHost: NSHostingView<AnyView>!
     private var bookmarksHost: NSHostingView<AnyView>!
     private var skillsHost: NSHostingView<AnyView>!
+    private var helpHost: NSHostingView<AnyView>!
     private var paletteHost: NSHostingView<AnyView>!
     private var knobHost: DraggableKnobView<AnyView>!
     private var tabsWindow: NSPanel?
@@ -525,6 +526,13 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         skillsHost.autoresizingMask = [.width, .height]
         skillsHost.isHidden = true
         content.addSubview(skillsHost)
+
+        // Help (/help) — interactive now (it has an ask field), so its own host.
+        helpHost = NSHostingView(rootView: AnyView(HelpView(chrome: chrome)))
+        helpHost.frame = bounds
+        helpHost.autoresizingMask = [.width, .height]
+        helpHost.isHidden = true
+        content.addSubview(helpHost)
     }
 
     private func wireActions() {
@@ -556,7 +564,8 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             retryAI: { [weak self] in self?.retryAISanitized() },
             openStanding: { [weak self] in self?.openStandingResult() },
             openPaused: { [weak self] in self?.openStandingBlock() },
-            reattachChrome: { [weak self] in self?.setChromeDetached(false) }
+            reattachChrome: { [weak self] in self?.setChromeDetached(false) },
+            askHelp: { [weak self] question in self?.askHelp(question) }
         )
     }
 
@@ -588,6 +597,13 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         chrome.$skillsVisible
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visible in self?.skillsHost.isHidden = !visible }
+            .store(in: &cancellables)
+        chrome.$helpVisible
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] visible in
+                self?.helpHost.isHidden = !visible
+                if !visible { self?.chrome.helpMessages = []; self?.chrome.helpBusy = false }
+            }
             .store(in: &cancellables)
         chrome.$tabsPanelVisible
             .receive(on: DispatchQueue.main)
@@ -1071,6 +1087,23 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                              + (removed.count > 6 ? "…" : ""))
         }
         runAI(request)
+    }
+
+    private func askHelp(_ question: String) {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !chrome.helpBusy else { return }
+        let priorHistory = chrome.helpMessages   // context before this turn
+        chrome.helpMessages.append(HelpMessage(isUser: true, text: q))
+        let assistantIndex = chrome.helpMessages.count
+        chrome.helpMessages.append(HelpMessage(isUser: false, text: ""))
+        chrome.helpBusy = true
+        HelpAI.ask(question: q, history: priorHistory,
+                   onUpdate: { [weak self] partial in
+                       guard let self,
+                             self.chrome.helpMessages.indices.contains(assistantIndex) else { return }
+                       self.chrome.helpMessages[assistantIndex].text = partial
+                   },
+                   onDone: { [weak self] in self?.chrome.helpBusy = false })
     }
 
     /// Dismiss whichever AI result is showing (typed /ai or a standing task).

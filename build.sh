@@ -46,6 +46,7 @@ swiftc \
 cp Info.plist "$APP/Contents/"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp Resources/icon.icns Resources/aiai-icon.png "$APP/Contents/Resources/"
+cp Resources/help-guide.md "$APP/Contents/Resources/"
 
 # ── Sign (ad-hoc — fine for a personal app) ──────────────────────────────
 # iCloud's file provider re-stamps xattrs on Desktop folders, which makes

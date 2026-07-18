@@ -53,6 +53,11 @@ final class ChromeModel: ObservableObject {
     /// window then shows nothing but the page.
     @Published var chromeDetached = false
 
+    // In-app AI help desk (grounded in help-guide.md), with a short memory of
+    // the conversation so follow-ups like "why?" have context.
+    @Published var helpMessages: [HelpMessage] = []
+    @Published var helpBusy = false
+
     // Path suggestion pills: when the typed/completed text is a known root
     // ("yle.fi"), deeper bookmarked paths ("/news") appear as pills beside
     // the field — mouse-clickable, or → / ← to select and Enter to go.
@@ -85,6 +90,7 @@ final class ChromeModel: ObservableObject {
         var openStanding: () -> Void = {}
         var openPaused: () -> Void = {}
         var reattachChrome: () -> Void = {}
+        var askHelp: (String) -> Void = { _ in }
     }
     var actions = Actions()
 
@@ -113,6 +119,13 @@ final class ChromeModel: ObservableObject {
         toastWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
     }
+}
+
+/// One line of the help conversation.
+struct HelpMessage: Identifiable {
+    let id = UUID()
+    let isUser: Bool
+    var text: String
 }
 
 /// The blank-page URL a start page reports — one spelling for every check.

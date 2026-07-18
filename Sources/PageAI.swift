@@ -48,6 +48,26 @@ enum PageAI {
         return supportedLanguageCodes.contains(code)
     }
 
+    #if canImport(FoundationModels)
+    /// The model to use, honoring the experimental "permissive AI" setting.
+    /// Permissive mode uses Apple's relaxed content-transformation guardrails so
+    /// ordinary pages get falsely blocked as "unsafe" less often.
+    @available(macOS 26.0, *)
+    static func model() -> SystemLanguageModel {
+        let guardrails: SystemLanguageModel.Guardrails =
+            AppSettings.shared.permissiveAI ? .permissiveContentTransformations : .default
+        return SystemLanguageModel(useCase: .general, guardrails: guardrails)
+    }
+
+    /// How many characters of page text to send, derived from the model's own
+    /// context window (tokens) so we adapt automatically if Apple ever grows it.
+    @available(macOS 26.0, *)
+    static func pageTextBudget() -> Int {
+        // ~3 chars/token, reserving room for instructions + question + answer.
+        max(4_000, (SystemLanguageModel.default.contextSize - 1024) * 3)
+    }
+    #endif
+
     /// Whether the on-device model is usable right now (Apple Intelligence on,
     /// device eligible, model downloaded). Cheap — no inference.
     static var isAvailable: Bool {
@@ -93,7 +113,7 @@ enum PageAI {
                                     skill: String?,
                                     onUpdate: @escaping (String) -> Void,
                                     onDone: @escaping (PageAIResult) -> Void) {
-        let model = SystemLanguageModel.default
+        let model = Self.model()
         guard case .available = model.availability else {
             var message = "On-device AI is unavailable right now."
             if case .unavailable(let reason) = model.availability {
@@ -113,9 +133,9 @@ enum PageAI {
             return
         }
 
-        // The on-device model has a small context window (~4K tokens) —
-        // clip the page text rather than overflow it.
-        let clippedText = String(pageText.prefix(12_000))
+        // Clip the page text to the model's actual context budget rather than
+        // overflowing it (the budget scales with contextSize automatically).
+        let clippedText = String(pageText.prefix(Self.pageTextBudget()))
         let effectiveQuestion = question.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var instructionsText = """
@@ -128,7 +148,7 @@ enum PageAI {
         if let skill, !skill.isEmpty {
             instructionsText += "\n\nThe user picked this skill — follow it exactly:\n\(skill)"
         }
-        let session = LanguageModelSession(instructions: instructionsText)
+        let session = LanguageModelSession(model: model, instructions: instructionsText)
 
         let fallbackTask = skill == nil ? "Summarize this page." : "Apply the skill to this page."
         let prompt = """
