@@ -311,11 +311,25 @@ final class SmartTextField: NSTextField {
         }
         return ok
     }
+
+    override func mouseDown(with event: NSEvent) {
+        // The click that focuses the field selects the whole URL (Safari-style)
+        // so you can type a new address — or a command like "/ai" — straight
+        // away without selecting first. A click while already editing behaves
+        // normally (positions the caret / drag-selects).
+        let wasEditing = currentEditor() != nil
+        super.mouseDown(with: event)
+        if !wasEditing {
+            DispatchQueue.main.async { [weak self] in
+                self?.currentEditor()?.selectAll(nil)
+            }
+        }
+    }
 }
 
 /// Selects the whole string when editing begins from a keyboard/programmatic
-/// focus (Cmd+B) — so you can type a new address immediately. A mouse click
-/// then repositions the caret where you clicked, which is the expected feel.
+/// focus (Cmd+B). Mouse-click select-all is handled in SmartTextField.mouseDown
+/// so the focusing click also selects everything.
 final class SelectAllTextFieldCell: NSTextFieldCell {
     override func select(withFrame rect: NSRect, in controlView: NSView,
                          editor textObj: NSText, delegate: Any?,
