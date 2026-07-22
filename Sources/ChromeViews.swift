@@ -152,9 +152,12 @@ struct DockView: View {
                 Button { chrome.actions.openYouTube() } label: {
                     Text("YouTube ↗")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Capsule().fill(Color(red: 1.0, green: 0.0, blue: 0.0)))
+                        .foregroundColor(.white.opacity(0.95))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color(red: 0.86, green: 0.15, blue: 0.15)))
                 }
                 .buttonStyle(.plain)
                 .help("Open this video on YouTube — with comments")
