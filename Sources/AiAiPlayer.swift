@@ -32,6 +32,10 @@ enum AiAiPlayer {
 
     /// URL the user explicitly chose to watch on YouTube — let it through once.
     private static var skipOnce: URL?
+
+    /// Let the next load of `url` bypass the player and show the real page (used
+    /// by the "YouTube ↗" button so the full page — with comments — opens).
+    static func allowFullPage(_ url: URL) { skipOnce = url }
     /// Last URL we already offered/handled, so YouTube's SPA navigation
     /// (URL changes without page loads) doesn't re-trigger endlessly.
     private static var lastOffered: URL?
@@ -130,6 +134,9 @@ enum AiAiPlayer {
         // it must sit in an iframe inside a page that has an identity. The
         // baseURL is never fetched; it just gives the page an origin so the
         // iframe request carries a referrer.
+        // The "YouTube ↗" button opens the real watch page (comments and all)
+        // via a custom scheme BrowserTab intercepts — see decidePolicyFor. The
+        // id is already validated (11 safe chars) so it's safe in the href.
         let html = """
         <!DOCTYPE html>
         <html>
@@ -140,6 +147,11 @@ enum AiAiPlayer {
         <style>
           html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
           iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+          .yt { position: absolute; top: 12px; right: 12px; z-index: 2;
+                background: #FF0000; color: #fff; opacity: 0.85;
+                font: 600 12px -apple-system, system-ui, sans-serif;
+                padding: 6px 11px; border-radius: 15px; text-decoration: none; }
+          .yt:hover { opacity: 1; }
         </style>
         </head>
         <body>
@@ -147,6 +159,7 @@ enum AiAiPlayer {
                   referrerpolicy="strict-origin-when-cross-origin"
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                   allowfullscreen></iframe>
+          <a class="yt" href="aiaiyt:\(id)">YouTube ↗</a>
         </body>
         </html>
         """

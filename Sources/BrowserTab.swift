@@ -114,6 +114,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     var standingSkill: String?
     var standingBlocked = false
 
+    /// Mute this tab's videos on load — set when the "YouTube ↗" button opens
+    /// the full page beside the ad-free player, so audio doesn't double up.
+    var muteOnLoad = false
+
     func load(_ url: URL) {
         hasContent = true
         markActive()
@@ -257,6 +261,15 @@ extension BrowserTab: WKNavigationDelegate {
             decisionHandler(.download)
             return
         }
+        // "YouTube ↗" button in the Ai-Ai Player: aiaiyt:<id> → open the real
+        // watch page (with comments) in a new tab. Handled before the generic
+        // non-web-scheme prompt below.
+        if let url = navigationAction.request.url, url.scheme == "aiaiyt" {
+            decisionHandler(.cancel)
+            let id = String(url.absoluteString.dropFirst("aiaiyt:".count))
+            DispatchQueue.main.async { [weak self] in self?.manager?.openYouTubePage(id: id) }
+            return
+        }
         // Ai-Ai Player experiment (see AiAiPlayer.swift — easily removable).
         // Back/forward is exempt so the back button can't get trapped in a
         // watch-page → player loop.
@@ -323,6 +336,16 @@ extension BrowserTab: WKNavigationDelegate {
     // a remembered site's standing (always-on) skill gets a chance to run.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         manager?.onPageLoaded?(self)
+        if muteOnLoad {
+            // Ads/video can start after didFinish, so keep muting for a few
+            // seconds until the real player element exists.
+            webView.evaluateJavaScript("""
+            (function(){var n=0;var i=setInterval(function(){
+              document.querySelectorAll('video').forEach(function(v){v.muted=true;});
+              if(++n>24){clearInterval(i);}
+            },250);})()
+            """, completionHandler: nil)
+        }
     }
 
     /// Confirmation sheet before a non-web URL leaves the browser. Names the

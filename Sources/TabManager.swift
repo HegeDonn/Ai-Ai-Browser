@@ -210,6 +210,17 @@ final class TabManager: NSObject, ObservableObject {
         }
     }
 
+    /// Open the real YouTube watch page (comments and all) in a new tab, muted
+    /// so it doesn't fight the ad-free player for audio. In wide/split mode the
+    /// new tab lands beside the player. Triggered by the player's "YouTube ↗".
+    func openYouTubePage(id: String) {
+        guard id.count == 11,
+              let url = URL(string: "https://www.youtube.com/watch?v=\(id)") else { return }
+        AiAiPlayer.allowFullPage(url)   // bypass the player for this load
+        let tab = newTab(url: url)
+        tab.muteOnLoad = true
+    }
+
     /// Search selected text with the user's chosen engine, in a new Ai-Ai tab.
     /// queryURL encodes the raw query itself — pre-encoding here would
     /// double-encode it.
