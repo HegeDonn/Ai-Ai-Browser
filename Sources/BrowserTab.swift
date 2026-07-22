@@ -76,8 +76,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
                     self.manager?.chrome?.currentHost = wv.url?.host ?? ""
                 }
                 // Ai-Ai Player experiment: YouTube swaps videos via pushState
-                // (no full navigation), so also watch URL changes.
-                AiAiPlayer.spaNavigated(to: wv.url, in: wv)
+                // (no full navigation), so also watch URL changes — unless this
+                // tab is a deliberate full-YouTube tab.
+                if !self.bypassPlayer {
+                    AiAiPlayer.spaNavigated(to: wv.url, in: wv)
+                }
             },
             webView.observe(\.estimatedProgress) { [weak self] wv, _ in
                 self?.progress = wv.estimatedProgress
@@ -117,6 +120,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// Mute this tab's videos on load — set when the "YouTube ↗" button opens
     /// the full page beside the ad-free player, so audio doesn't double up.
     var muteOnLoad = false
+
+    /// This tab is deliberately showing the full YouTube page (comments and
+    /// all), so the Ai-Ai Player must never grab it — not on the first load and
+    /// not on YouTube's own later pushState navigations.
+    var bypassPlayer = false
 
     func load(_ url: URL) {
         hasContent = true
@@ -273,7 +281,8 @@ extension BrowserTab: WKNavigationDelegate {
         // Ai-Ai Player experiment (see AiAiPlayer.swift — easily removable).
         // Back/forward is exempt so the back button can't get trapped in a
         // watch-page → player loop.
-        if navigationAction.targetFrame?.isMainFrame == true,
+        if !bypassPlayer,
+           navigationAction.targetFrame?.isMainFrame == true,
            navigationAction.navigationType != .backForward,
            let url = navigationAction.request.url,
            AiAiPlayer.shouldIntercept(url) {

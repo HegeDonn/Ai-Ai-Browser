@@ -216,8 +216,8 @@ final class TabManager: NSObject, ObservableObject {
     func openYouTubePage(id: String) {
         guard id.count == 11,
               let url = URL(string: "https://www.youtube.com/watch?v=\(id)") else { return }
-        AiAiPlayer.allowFullPage(url)   // bypass the player for this load
         let tab = newTab(url: url)
+        tab.bypassPlayer = true   // this tab stays the full YouTube page
         tab.muteOnLoad = true
     }
 

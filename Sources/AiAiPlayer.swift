@@ -32,10 +32,6 @@ enum AiAiPlayer {
 
     /// URL the user explicitly chose to watch on YouTube — let it through once.
     private static var skipOnce: URL?
-
-    /// Let the next load of `url` bypass the player and show the real page (used
-    /// by the "YouTube ↗" button so the full page — with comments — opens).
-    static func allowFullPage(_ url: URL) { skipOnce = url }
     /// Last URL we already offered/handled, so YouTube's SPA navigation
     /// (URL changes without page loads) doesn't re-trigger endlessly.
     private static var lastOffered: URL?
