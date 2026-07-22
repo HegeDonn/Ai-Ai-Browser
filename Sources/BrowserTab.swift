@@ -346,12 +346,14 @@ extension BrowserTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         manager?.onPageLoaded?(self)
         if muteOnLoad {
-            // Ads/video can start after didFinish, so keep muting for a few
-            // seconds until the real player element exists.
+            // This tab is for the comments, not for watching — so pause AND mute
+            // the video, which also stops the ad from autoplaying. The video/ad
+            // elements appear after didFinish, so keep at it for a few seconds.
+            // (If she wants to watch here, she can just press play afterward.)
             webView.evaluateJavaScript("""
             (function(){var n=0;var i=setInterval(function(){
-              document.querySelectorAll('video').forEach(function(v){v.muted=true;});
-              if(++n>24){clearInterval(i);}
+              document.querySelectorAll('video').forEach(function(v){v.muted=true;v.pause();});
+              if(++n>32){clearInterval(i);}
             },250);})()
             """, completionHandler: nil)
         }
