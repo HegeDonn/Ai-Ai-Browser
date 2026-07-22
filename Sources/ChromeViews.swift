@@ -140,28 +140,16 @@ struct DockView: View {
                        || (chrome.aiAvailable && chrome.pageAIUsable) {
                     AIInvite(chrome: chrome)
                 }
+                // Same spot, same shape as the AI chip: while a video plays in
+                // the Ai-Ai Player, open the full YouTube page (with comments).
+                if chrome.playerVideoID != nil, !chrome.urlBarEditing {
+                    YouTubePill { chrome.actions.openYouTube() }
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .background(Capsule().fill(Palette.inset))
             .layoutPriority(1)
-
-            // Only while a video is in the Ai-Ai Player: open the full YouTube
-            // page (comments and all). Lives in the chrome, so Cmd+B hides it.
-            if chrome.playerVideoID != nil {
-                Button { chrome.actions.openYouTube() } label: {
-                    Text("YouTube ↗")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.95))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color(red: 0.86, green: 0.15, blue: 0.15)))
-                }
-                .buttonStyle(.plain)
-                .help("Open this video on YouTube — with comments")
-            }
 
             // Pills and the /tabs slit show the same thing — never both.
             if !chrome.tabsPanelVisible {
@@ -286,6 +274,31 @@ struct AIInvite: View {
                 pulse = true
             }
         }
+    }
+}
+
+/// Same shape and place as the AI chip, in a muted YouTube red — while a video
+/// plays in the Ai-Ai Player, opens the full YouTube page (with comments).
+struct YouTubePill: View {
+    let action: () -> Void
+    private static let youtubeRed = Color(red: 0.86, green: 0.16, blue: 0.16)
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "play.rectangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.9))
+                Text("YouTube")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.9))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Self.youtubeRed.opacity(0.65)))
+        }
+        .buttonStyle(.plain)
+        .help("Open this video on YouTube — with comments")
     }
 }
 
