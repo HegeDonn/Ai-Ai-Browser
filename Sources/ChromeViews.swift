@@ -146,6 +146,20 @@ struct DockView: View {
             .background(Capsule().fill(Palette.inset))
             .layoutPriority(1)
 
+            // Only while a video is in the Ai-Ai Player: open the full YouTube
+            // page (comments and all). Lives in the chrome, so Cmd+B hides it.
+            if chrome.playerVideoID != nil {
+                Button { chrome.actions.openYouTube() } label: {
+                    Text("YouTube ↗")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Capsule().fill(Color(red: 1.0, green: 0.0, blue: 0.0)))
+                }
+                .buttonStyle(.plain)
+                .help("Open this video on YouTube — with comments")
+            }
+
             // Pills and the /tabs slit show the same thing — never both.
             if !chrome.tabsPanelVisible {
                 TabPillRow(tabs: tabs, chrome: chrome)

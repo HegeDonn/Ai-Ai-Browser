@@ -565,7 +565,11 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             openStanding: { [weak self] in self?.openStandingResult() },
             openPaused: { [weak self] in self?.openStandingBlock() },
             reattachChrome: { [weak self] in self?.setChromeDetached(false) },
-            askHelp: { [weak self] question in self?.askHelp(question) }
+            askHelp: { [weak self] question in self?.askHelp(question) },
+            openYouTube: { [weak self] in
+                guard let self, let id = self.chrome.playerVideoID else { return }
+                self.tabManager.openYouTubePage(id: id)
+            }
         )
     }
 
@@ -582,6 +586,8 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.chrome.currentHost = self.tabManager.currentTab?.webView.url?.host ?? ""
+                let tab = self.tabManager.currentTab
+                self.chrome.playerVideoID = (tab?.isAiAiPlayer == true) ? tab?.playerVideoID : nil
                 self.refreshAIState()
                 if self.splitActive { self.syncSplitToCurrent() } else { self.showCurrentTab() }
             }

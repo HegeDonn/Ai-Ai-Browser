@@ -130,9 +130,6 @@ enum AiAiPlayer {
         // it must sit in an iframe inside a page that has an identity. The
         // baseURL is never fetched; it just gives the page an origin so the
         // iframe request carries a referrer.
-        // The "YouTube ↗" button opens the real watch page (comments and all)
-        // via a custom scheme BrowserTab intercepts — see decidePolicyFor. The
-        // id is already validated (11 safe chars) so it's safe in the href.
         let html = """
         <!DOCTYPE html>
         <html>
@@ -143,11 +140,6 @@ enum AiAiPlayer {
         <style>
           html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
           iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-          .yt { position: absolute; top: 12px; right: 12px; z-index: 2;
-                background: #FF0000; color: #fff; opacity: 0.85;
-                font: 600 12px -apple-system, system-ui, sans-serif;
-                padding: 6px 11px; border-radius: 15px; text-decoration: none; }
-          .yt:hover { opacity: 1; }
         </style>
         </head>
         <body>
@@ -155,10 +147,11 @@ enum AiAiPlayer {
                   referrerpolicy="strict-origin-when-cross-origin"
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                   allowfullscreen></iframe>
-          <a class="yt" href="aiaiyt:\(id)">YouTube ↗</a>
         </body>
         </html>
         """
+        // Record which video is playing so the dock can offer "YouTube ↗".
+        (webView as? AiAiWebView)?.playerVideoID = id
         webView.loadHTMLString(html, baseURL: URL(string: "https://player.aiai/"))
     }
 

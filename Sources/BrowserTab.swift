@@ -74,6 +74,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
                 self.manager?.sessionChanged()
                 if self.manager?.currentTab === self {
                     self.manager?.chrome?.currentHost = wv.url?.host ?? ""
+                    self.manager?.chrome?.playerVideoID = self.isAiAiPlayer ? self.playerVideoID : nil
                 }
                 // Ai-Ai Player experiment: YouTube swaps videos via pushState
                 // (no full navigation), so also watch URL changes — unless this
@@ -213,6 +214,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// Whether to render this as an empty frame (mascot + address bar).
     var isEmptyFrame: Bool { !hasContent }
 
+    /// This tab is currently showing a video in the Ai-Ai Player.
+    var isAiAiPlayer: Bool { urlString.hasPrefix("https://player.aiai") }
+    /// The video id the player is showing (for the "YouTube ↗" pill).
+    var playerVideoID: String? { (webView as? AiAiWebView)?.playerVideoID }
+
     /// Short label for the tab pill.
     var pillLabel: String {
         if isStartPage { return "New Tab" }
@@ -227,6 +233,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 /// instead of the default "Search Google" that opens Safari.
 final class AiAiWebView: WKWebView {
     var onSearchSelection: ((String) -> Void)?
+    /// The YouTube video id currently showing in the Ai-Ai Player, if any —
+    /// drives the "YouTube ↗" pill in the dock.
+    var playerVideoID: String?
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
@@ -267,15 +276,6 @@ extension BrowserTab: WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if navigationAction.shouldPerformDownload {
             decisionHandler(.download)
-            return
-        }
-        // "YouTube ↗" button in the Ai-Ai Player: aiaiyt:<id> → open the real
-        // watch page (with comments) in a new tab. Handled before the generic
-        // non-web-scheme prompt below.
-        if let url = navigationAction.request.url, url.scheme == "aiaiyt" {
-            decisionHandler(.cancel)
-            let id = String(url.absoluteString.dropFirst("aiaiyt:".count))
-            DispatchQueue.main.async { [weak self] in self?.manager?.openYouTubePage(id: id) }
             return
         }
         // Ai-Ai Player experiment (see AiAiPlayer.swift — easily removable).

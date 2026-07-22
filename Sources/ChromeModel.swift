@@ -32,6 +32,9 @@ final class ChromeModel: ObservableObject {
     /// so the palette knows whether to offer "always on this site".
     @Published var currentHost = ""
     @Published var alwaysTick = 0
+    /// Set to the video id when the current tab plays in the Ai-Ai Player —
+    /// shows the "YouTube ↗" pill in the dock (opens the full page + comments).
+    @Published var playerVideoID: String?
     /// A standing (always-on) skill is showing its result, outside /ai mode.
     @Published var standingActive = false
     /// Drives the address-bar AI chip: is the model usable, does this page have
@@ -91,6 +94,7 @@ final class ChromeModel: ObservableObject {
         var openPaused: () -> Void = {}
         var reattachChrome: () -> Void = {}
         var askHelp: (String) -> Void = { _ in }
+        var openYouTube: () -> Void = {}
     }
     var actions = Actions()
 
