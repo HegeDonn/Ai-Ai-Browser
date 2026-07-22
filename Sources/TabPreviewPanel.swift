@@ -391,6 +391,29 @@ struct TabPreviewCard: View {
                         .frame(maxWidth: .infinity, minHeight: 72)
                 }
 
+                // Player tabs get a "YT" badge top-left: open the full YouTube
+                // page (with comments). Handy here since the cockpit's address
+                // bar is too small for the pill.
+                if tab.isAiAiPlayer, let id = tab.playerVideoID {
+                    VStack {
+                        HStack {
+                            Button { tab.manager?.openYouTubePage(id: id) } label: {
+                                Text("YT")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 5).padding(.vertical, 2)
+                                    .background(Capsule().fill(Color(red: 0.86, green: 0.16, blue: 0.16)))
+                                    .shadow(radius: 2)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open on YouTube — with comments")
+                            .padding(5)
+                            Spacer()
+                        }
+                        Spacer()
+                    }
+                }
+
                 // Close button appears on hover, top-right.
                 if hovering {
                     VStack {
