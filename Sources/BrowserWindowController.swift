@@ -93,6 +93,12 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var started = false
 
+    // Ai-Ai Player immersion: hide the chrome a few seconds into a video (no
+    // reveal-on-move — that would collide with YouTube's own bottom controls;
+    // the grabber or Cmd+B brings it back).
+    private var playerHideWork: DispatchWorkItem?
+    private var playerAutoHid = false
+
     // Ultrawide split view (stage 1): two panes side by side.
     private enum Side { case left, right }
     private var splitActive = false
@@ -630,6 +636,11 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .sink { [weak self] mode, standing, guardrail, detached in
                 self?.paletteHost?.isHidden = detached || !(mode || standing || guardrail)
             }
+            .store(in: &cancellables)
+        // Enter/leave the Ai-Ai Player → schedule or cancel the immersion hide.
+        chrome.$playerVideoID
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] id in self?.schedulePlayerHide(isPlayer: id != nil) }
             .store(in: &cancellables)
         AppSettings.shared.onChange = { [weak self] in
             self?.tabManager.applyPreferences()
@@ -1250,10 +1261,32 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
 
     @objc func findAction(_ sender: Any?) { enterFindMode() }
 
+    /// A video is (or isn't) playing in the Ai-Ai Player: hide the chrome after
+    /// a few seconds for the full experience, or restore it on leaving.
+    private func schedulePlayerHide(isPlayer: Bool) {
+        playerHideWork?.cancel()
+        guard isPlayer else {
+            if playerAutoHid { setChrome(visible: true); playerAutoHid = false }
+            return
+        }
+        guard !chrome.chromeDetached else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.chrome.playerVideoID != nil,
+                  self.chrome.chromeVisible, !self.chrome.chromeDetached else { return }
+            self.setChrome(visible: false)
+            self.playerAutoHid = true
+        }
+        playerHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7, execute: work)
+    }
+
     // Cmd+B: one shortcut for the toolbar. Showing it puts the cursor in the
     // address bar ready to type; pressing again hides it and returns focus
     // to the page.
     @objc func toggleChromeAction(_ sender: Any?) {
+        // A manual toggle takes over from the player's auto-hide.
+        playerHideWork?.cancel()
+        playerAutoHid = false
         // Detached: the bar lives in the tabs window — Cmd+B raises it and
         // puts the cursor in its address field instead of toggling anything.
         if chrome.chromeDetached {
