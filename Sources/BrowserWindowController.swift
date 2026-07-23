@@ -594,6 +594,10 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
+                // Closing a tab can make a different tab current without the
+                // index number changing, so refresh here too — otherwise the
+                // YouTube pill / AI chip get stuck on the closed tab's state.
+                self.refreshCurrentTabChrome()
                 if self.splitActive { self.evaluateSplit() } else { self.showCurrentTab() }
             }
             .store(in: &cancellables)
@@ -601,10 +605,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.chrome.currentHost = self.tabManager.currentTab?.webView.url?.host ?? ""
-                let tab = self.tabManager.currentTab
-                self.chrome.playerVideoID = (tab?.isAiAiPlayer == true) ? tab?.playerVideoID : nil
-                self.refreshAIState()
+                self.refreshCurrentTabChrome()
                 if self.splitActive { self.syncSplitToCurrent() } else { self.showCurrentTab() }
             }
             .store(in: &cancellables)
@@ -1240,6 +1241,15 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Recompute what the address-bar AI chip should say for the current tab.
+    /// Re-derive every chrome bit that depends on which tab is current — the
+    /// host, the YouTube pill, and the AI chip.
+    private func refreshCurrentTabChrome() {
+        let tab = tabManager.currentTab
+        chrome.currentHost = tab?.webView.url?.host ?? ""
+        chrome.playerVideoID = (tab?.isAiAiPlayer == true) ? tab?.playerVideoID : nil
+        refreshAIState()
+    }
+
     private func refreshAIState() {
         let tab = tabManager.currentTab
         chrome.aiAvailable = PageAI.isAvailable
