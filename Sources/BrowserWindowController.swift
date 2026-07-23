@@ -5,6 +5,7 @@ import Combine
 
 /// The Esc key's hardware code (AppKit has no named constant for it).
 private let escKeyCode: UInt16 = 53
+private let tabKeyCode: UInt16 = 48
 
 /// NSHostingView that lets you drag the window from the top gradient bar
 /// (and double-click it to zoom), like a real titlebar.
@@ -187,6 +188,15 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                event.charactersIgnoringModifiers?.lowercased() == "b" {
                 self.toggleChromeAction(nil)
                 return nil
+            }
+
+            // Ctrl+Tab / Ctrl+Shift+Tab cycle tabs. Handled here because a
+            // Tab-key menu equivalent is unreliable — the system eats Tab for
+            // focus traversal before the menu ever sees it.
+            if event.keyCode == tabKeyCode, event.window === self.window {
+                let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if mods == .control { self.tabManager.nextTab(); return nil }
+                if mods == [.control, .shift] { self.tabManager.previousTab(); return nil }
             }
 
             guard event.keyCode == escKeyCode else { return event }
