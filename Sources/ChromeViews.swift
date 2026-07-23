@@ -1745,7 +1745,7 @@ struct HelpView: View {
         ("/settings", "What Ai-Ai remembers"),
         ("/help", "This help"),
         ("⌘⌥ ← →", "Switch tabs (or ⌃ Tab)"),
-        ("⌘ [ ]", "Back / Forward (or swipe)"),
+        ("⌘ ← →", "Back / Forward (or ⌘ [ ], swipe)"),
         ("⌘ + − 0", "Zoom in / out / reset"),
         ("F1", "Toggle this help"),
         ("⌘ Q", "Quit"),

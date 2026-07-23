@@ -38,7 +38,7 @@ The AI runs entirely on your Mac using Apple's built-in on-device model. It is f
 
 ## Everyday things
 
-- **Back / forward:** Cmd+[ and Cmd+], or swipe with two fingers.
+- **Back / forward:** Cmd+Left and Cmd+Right (or Cmd+[ and Cmd+]), or swipe with two fingers.
 - **Bigger or smaller text (zoom):** Cmd+Plus, Cmd+Minus, and Cmd+0 to reset.
 - **Find text on a page:** Cmd+F.
 - **YouTube without ads:** YouTube videos open in a clean, ad-free theater view.

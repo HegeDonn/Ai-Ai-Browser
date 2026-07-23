@@ -6,6 +6,8 @@ import Combine
 /// The Esc key's hardware code (AppKit has no named constant for it).
 private let escKeyCode: UInt16 = 53
 private let tabKeyCode: UInt16 = 48
+private let leftArrowKeyCode: UInt16 = 123
+private let rightArrowKeyCode: UInt16 = 124
 
 /// NSHostingView that lets you drag the window from the top gradient bar
 /// (and double-click it to zoom), like a real titlebar.
@@ -197,6 +199,20 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                 let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 if mods == .control { self.tabManager.nextTab(); return nil }
                 if mods == [.control, .shift] { self.tabManager.previousTab(); return nil }
+            }
+
+            // Cmd+←/→ = back/forward — but NOT while editing a text field, where
+            // those mean line start/end. (Tabs use Cmd+Option+arrow, so no clash;
+            // Cmd+[ / Cmd+] also work, via the History menu.)
+            if event.window === self.window,
+               event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               !(self.window.firstResponder is NSTextView) {
+                if event.keyCode == leftArrowKeyCode {
+                    self.tabManager.currentTab?.webView.goBack(); return nil
+                }
+                if event.keyCode == rightArrowKeyCode {
+                    self.tabManager.currentTab?.webView.goForward(); return nil
+                }
             }
 
             guard event.keyCode == escKeyCode else { return event }
