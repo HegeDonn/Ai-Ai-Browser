@@ -14,7 +14,7 @@ Commands: `/ai` (ask the AI about this page or run a skill), `/tabs` (the floati
 
 ## Tabs
 
-New tab: Cmd+T, or the + at the end of the bar. Close a tab: Cmd+W. Switch tabs: Ctrl+Tab. Your open tabs sit as small pills next to the address bar. For a bigger view, open the **Ai-Ai Tabs window** — type `/tabs`, or drag the grabber out of the browser window — a floating window with a preview of every tab; click one to jump to it, drag them to reorder.
+New tab: Cmd+T, or the + at the end of the bar. Close a tab: Cmd+W. Switch tabs: Cmd+Option+Left/Right, or Ctrl+Tab / Ctrl+Shift+Tab. Your open tabs sit as small pills next to the address bar. For a bigger view, open the **Ai-Ai Tabs window** — type `/tabs`, or drag the grabber out of the browser window — a floating window with a preview of every tab; click one to jump to it, drag them to reorder.
 
 ## The clock on a tab, and tabs that close by themselves
 
@@ -38,7 +38,7 @@ The AI runs entirely on your Mac using Apple's built-in on-device model. It is f
 
 ## Everyday things
 
-- **Back / forward:** Cmd+Option+Left or Right, or swipe with two fingers.
+- **Back / forward:** Cmd+[ and Cmd+], or swipe with two fingers.
 - **Bigger or smaller text (zoom):** Cmd+Plus, Cmd+Minus, and Cmd+0 to reset.
 - **Find text on a page:** Cmd+F.
 - **YouTube without ads:** YouTube videos open in a clean, ad-free theater view.
@@ -59,4 +59,4 @@ Ai-Ai is an open-source project by an independent developer, built on Apple's ow
 
 ## Keyboard shortcuts
 
-Cmd+B toolbar · Cmd+T new tab · Cmd+W close tab · Cmd+R reload · Cmd+F find · Cmd+Option+Left/Right back/forward · Cmd+Plus/Minus/0 zoom · Ctrl+Tab next tab · Ctrl+Shift+Tab previous tab · F1 help · Cmd+Q quit
+Cmd+B toolbar · Cmd+T new tab · Cmd+W close tab · Cmd+R reload · Cmd+F find · Cmd+[ / Cmd+] back/forward · Cmd+Option+Left/Right or Ctrl+Tab switch tabs · Cmd+Plus/Minus/0 zoom · F1 help · Cmd+Q quit

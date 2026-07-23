@@ -93,22 +93,14 @@ enum MainMenu {
 
     private static func historyMenu(_ c: BrowserWindowController) -> NSMenu {
         let menu = NSMenu(title: "History")
+        // Back / forward on Cmd+[ / Cmd+] (Safari/Chrome standard), leaving the
+        // Cmd+Option arrows free for tab switching in the Window menu.
         menu.addItem(item("Back",
                           action: #selector(BrowserWindowController.backAction(_:)),
-                          key: key(NSLeftArrowFunctionKey),
-                          modifiers: [.command, .option], target: c))
+                          key: "[", target: c))
         menu.addItem(item("Forward",
                           action: #selector(BrowserWindowController.forwardAction(_:)),
-                          key: key(NSRightArrowFunctionKey),
-                          modifiers: [.command, .option], target: c))
-        menu.addItem(.separator())
-        // Safari-style equivalents too, for muscle memory.
-        menu.addItem(item("Back (bracket)",
-                          action: #selector(BrowserWindowController.backAction(_:)),
-                          key: "[", target: c, hidden: true))
-        menu.addItem(item("Forward (bracket)",
-                          action: #selector(BrowserWindowController.forwardAction(_:)),
-                          key: "]", target: c, hidden: true))
+                          key: "]", target: c))
         return menu
     }
 
@@ -118,14 +110,17 @@ enum MainMenu {
                           action: #selector(NSWindow.performMiniaturize(_:)), key: "m"))
         menu.addItem(item("Zoom", action: #selector(NSWindow.performZoom(_:))))
         menu.addItem(.separator())
-        let next = item("Show Next Tab",
-                        action: #selector(BrowserWindowController.nextTabAction(_:)),
-                        key: "\t", modifiers: [.control], target: c)
-        menu.addItem(next)
-        let previous = item("Show Previous Tab",
-                            action: #selector(BrowserWindowController.previousTabAction(_:)),
-                            key: "\t", modifiers: [.control, .shift], target: c)
-        menu.addItem(previous)
+        // Cmd+Option arrows switch tabs (Chrome-style). Ctrl+Tab / Ctrl+Shift+Tab
+        // also work, handled in the key monitor since Tab menu equivalents don't
+        // fire reliably.
+        menu.addItem(item("Show Next Tab",
+                          action: #selector(BrowserWindowController.nextTabAction(_:)),
+                          key: key(NSRightArrowFunctionKey),
+                          modifiers: [.command, .option], target: c))
+        menu.addItem(item("Show Previous Tab",
+                          action: #selector(BrowserWindowController.previousTabAction(_:)),
+                          key: key(NSLeftArrowFunctionKey),
+                          modifiers: [.command, .option], target: c))
         return menu
     }
 
