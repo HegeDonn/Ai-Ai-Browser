@@ -10,7 +10,7 @@ Ai-Ai is a stripped-down macOS browser. No tab bar, no toolbar, no menus — on 
 
 The bar at the bottom is the search box, the web-address box, and the command line, all in one. Type a web address to go there, type words to search, or type a `/command`. Small colored pills that appear near the bar are your open tabs and quick suggestions — click one, or ignore them. If the whole bar is hidden, click the small handle (the "grabber") under where it was, or press Cmd+B.
 
-Commands: `/ai` (ask the AI about this page or run a skill), `/tabs` (the floating tabs window), `/remember` and `/forget` (keep a site signed in, or wipe it), `/bookmark` (saved links), `/settings`, `/help`, `/pause` and `/resume` (stop or restart a tab's timer).
+Commands: `/ai` (ask the AI about this page or run a skill), `/tabs` (the floating tabs window), `/remember` and `/forget` (keep a site signed in, or wipe it), `/bookmark` (saved links), `/destroy` (remove annoying page elements), `/settings`, `/help`, `/pause` and `/resume` (stop or restart a tab's timer).
 
 ## Tabs
 
@@ -45,6 +45,12 @@ The AI runs entirely on your Mac using Apple's built-in on-device model. It is f
 - **Wide screens:** on a very wide window, Ai-Ai automatically shows two pages side by side.
 - **Settings (`/settings`):** a few toggles (tab isolation, pop-up blocking, the top title bar, split view) and your search engine — Qwant, DuckDuckGo, Google, or Bing.
 
+## Removing annoying things (/destroy)
+
+Cookie banners, newsletter pop-ups, sticky "subscribe" bars — you can wipe them off any page. Type `/destroy` or press Cmd+D, then click the element you want gone and it puffs away in a little cloud of dust. While destroy mode is on, clicks only remove things — links and buttons won't activate — so you can click freely. Press Esc when you're done.
+
+On a **remembered** site, Ai-Ai saves what you destroyed. The page still loads normally, but the aye-aye shows a small "let me destroy" pill in the address bar — click it and everything you cleared there before poofs away again. To bring elements back, open `/settings`, click the site under Remembered sites, and choose "restore all" (or `/forget` the whole site). On sites you have not remembered, a destroy only lasts until you reload.
+
 ## What Ai-Ai does not do
 
 It is deliberately minimal, so some things other browsers have are not here: no browser extensions or add-on ad blockers (though YouTube is already ad-free), no syncing of bookmarks or history to your iPhone or other devices, and no built-in printing. Your bookmarks and remembered sites live only on this Mac.
@@ -59,4 +65,4 @@ Ai-Ai is an open-source project by an independent developer, built on Apple's ow
 
 ## Keyboard shortcuts
 
-Cmd+B toolbar · Cmd+T new tab · Cmd+W close tab · Cmd+R reload · Cmd+F find · Cmd+[ / Cmd+] back/forward · Cmd+Option+Left/Right or Ctrl+Tab switch tabs · Cmd+Plus/Minus/0 zoom · F1 help · Cmd+Q quit
+Cmd+B toolbar · Cmd+T new tab · Cmd+W close tab · Cmd+R reload · Cmd+F find · Cmd+D destroy element · Cmd+[ / Cmd+] back/forward · Cmd+Option+Left/Right or Ctrl+Tab switch tabs · Cmd+Plus/Minus/0 zoom · F1 help · Cmd+Q quit
