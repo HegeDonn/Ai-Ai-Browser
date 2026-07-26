@@ -26,6 +26,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     weak var manager: TabManager?
     private var observations: [NSKeyValueObservation] = []
     private let activityRelay = ActivityRelay()
+    private let destroyRelay = DestroyRelay()
 
     init(configuration: WKWebViewConfiguration, manager: TabManager) {
         self.webView = AiAiWebView(frame: .zero, configuration: configuration)
@@ -54,6 +55,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         let ucc = webView.configuration.userContentController
         ucc.removeScriptMessageHandler(forName: "aiaiActivity")   // guard popups
         ucc.add(activityRelay, name: "aiaiActivity")
+        destroyRelay.tab = self
+        ucc.removeScriptMessageHandler(forName: "aiaiDestroy")
+        ucc.add(destroyRelay, name: "aiaiDestroy")
         // Popup configurations arrive with the opener's user scripts already
         // installed; skip the add if ours is there so popup chains don't stack
         // copies. (Checking the source is safer than removeAllUserScripts,
@@ -62,6 +66,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
             ucc.addUserScript(WKUserScript(source: Self.activityScript,
                                            injectionTime: .atDocumentStart,
                                            forMainFrameOnly: false))
+        }
+        // "/destroy" mode: point at annoying elements and poof them. Main frame
+        // only — we curate the real page, not ad iframes.
+        if !Self.destroyScript.isEmpty,
+           !ucc.userScripts.contains(where: { $0.source == Self.destroyScript }) {
+            ucc.addUserScript(WKUserScript(source: Self.destroyScript,
+                                           injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: true))
         }
 
         observations = [
@@ -158,8 +170,37 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     })();
     """
 
+    /// The "/destroy" element-picker script, loaded once from the bundle and
+    /// installed on every page so `AiAiDestroy.arm()` is always available.
+    static let destroyScript: String = {
+        guard let path = Bundle.main.path(forResource: "destroy", ofType: "js"),
+              let src = try? String(contentsOfFile: path, encoding: .utf8) else { return "" }
+        return src
+    }()
+
     private var host: String {
         siteHost(URL(string: urlString)?.host)
+    }
+
+    // MARK: - Destroyed elements
+
+    /// A "/destroy"ed selector arrived from the page — persist it if this is a
+    /// remembered site, and light the address-bar "let me destroy" pill.
+    func recordDestroyed(_ selector: String) {
+        guard RememberedSites.isRemembered(host) else { return }
+        // addDestroyed posts .rememberedSitesChanged; the controller re-derives
+        // the pill from that, so this never pokes chrome state directly.
+        RememberedSites.addDestroyed(host, selector: selector)
+    }
+
+    /// Re-clear this remembered site's saved destructions on demand (the pill) —
+    /// poofs each match. The page loads normally; this is the "clean it up" tap.
+    func destroySaved() {
+        let selectors = RememberedSites.destroyed(host)
+        guard !selectors.isEmpty,
+              let data = try? JSONEncoder().encode(selectors),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("window.AiAiDestroy && AiAiDestroy.destroyAll(\(json))", completionHandler: nil)
     }
 
     /// Immune tabs never rot: the start page, /paused tabs, remembered sites.
@@ -267,6 +308,18 @@ final class ActivityRelay: NSObject, WKScriptMessageHandler {
     }
 }
 
+/// Weakly relays "/destroy"ed selectors back to the tab, so persistence doesn't
+/// retain the tab.
+final class DestroyRelay: NSObject, WKScriptMessageHandler {
+    weak var tab: BrowserTab?
+    func userContentController(_ userContentController: WKUserContentController,
+                              didReceive message: WKScriptMessage) {
+        if let selector = message.body as? String, !selector.isEmpty {
+            tab?.recordDestroyed(selector)
+        }
+    }
+}
+
 // MARK: - Navigation
 
 extension BrowserTab: WKNavigationDelegate {
@@ -344,6 +397,8 @@ extension BrowserTab: WKNavigationDelegate {
     // (SiteStores), so there's nothing to harvest on didFinish. It's just where
     // a remembered site's standing (always-on) skill gets a chance to run.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // The page loads normally (old content returns); the "let me destroy" pill
+        // is derived by the controller via onPageLoaded, and re-clears on tap.
         manager?.onPageLoaded?(self)
         if muteOnLoad {
             // This tab is for the comments, not for watching — so pause AND mute

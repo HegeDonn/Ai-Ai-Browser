@@ -145,6 +145,11 @@ struct DockView: View {
                 if chrome.playerVideoID != nil, !chrome.urlBarEditing {
                     YouTubePill { chrome.actions.openYouTube() }
                 }
+                // On a remembered site you've curated before, the aye-aye offers
+                // to poof more annoyances. Tap re-arms destroy mode.
+                if chrome.destroyAvailable, !chrome.urlBarEditing {
+                    DestroyPill { chrome.actions.destroy() }
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
@@ -299,6 +304,32 @@ struct YouTubePill: View {
         }
         .buttonStyle(.plain)
         .help("Open this video on YouTube — with comments")
+    }
+}
+
+/// "🐵 let me destroy" — shown on a remembered site that has saved destructions;
+/// tapping re-arms destroy mode so you can poof more.
+struct DestroyPill: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let mascot = mascotNSImage {
+                    Image(nsImage: mascot).resizable().scaledToFit().frame(width: 14, height: 14)
+                } else {
+                    Text("🐵").font(.system(size: 11))
+                }
+                Text("let me destroy")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.9))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color(red: 0.42, green: 0.38, blue: 0.34).opacity(0.75)))
+        }
+        .buttonStyle(.plain)
+        .help("Clear the elements you destroyed here before")
     }
 }
 
@@ -1168,6 +1199,7 @@ struct SettingsPanelView: View {
     @State private var sites: [String] = []
     @State private var expandedSite: String?
     @State private var expandedPopupsAllowed = false
+    @State private var expandedDestroyed = 0
 
     private let purple = Color(red: 0.78, green: 0.67, blue: 1.0)
 
@@ -1268,6 +1300,7 @@ struct SettingsPanelView: View {
                 } else {
                     expandedSite = site
                     expandedPopupsAllowed = RememberedSites.allowsPopups(site)
+                    expandedDestroyed = RememberedSites.destroyed(site).count
                 }
             }
 
@@ -1288,6 +1321,24 @@ struct SettingsPanelView: View {
                 .tint(Palette.accent)
                 .padding(.leading, 18)
                 .padding(.bottom, 4)
+
+                if expandedDestroyed > 0 {
+                    HStack {
+                        Text("\(expandedDestroyed) destroyed element\(expandedDestroyed == 1 ? "" : "s")")
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.85))
+                        Spacer()
+                        Button("restore all") {
+                            RememberedSites.clearDestroyed(site)
+                            expandedDestroyed = 0
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.5))
+                    }
+                    .padding(.leading, 18)
+                    .padding(.bottom, 4)
+                }
             }
         }
     }
@@ -1742,6 +1793,7 @@ struct HelpView: View {
         ("/tabs", "Preview & jump between tabs"),
         ("/pause", "Stop this tab from rotting"),
         ("/resume", "Let this tab rot again"),
+        ("/destroy", "Poof away annoying page elements (⌘D)"),
         ("/settings", "What Ai-Ai remembers"),
         ("/help", "This help"),
         ("⌘⌥ ← →", "Switch tabs (or ⌃ Tab)"),

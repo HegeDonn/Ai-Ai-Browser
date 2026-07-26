@@ -136,7 +136,10 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         chrome.aiAvailable = PageAI.isAvailable
         tabManager.onPageLoaded = { [weak self] tab in
             self?.runStandingIfNeeded(tab)
-            if tab === self?.tabManager.currentTab { self?.refreshAIState() }
+            if tab === self?.tabManager.currentTab {
+                self?.refreshAIState()
+                self?.refreshDestroyPill()
+            }
         }
         if !tabManager.restoreSession() {
             tabManager.newTab()
@@ -157,6 +160,15 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             self?.syncTabsWindowToActiveSpace()
+        }
+
+        // Remembered-site data changed (e.g. destroyed elements restored from
+        // Settings, or a site forgotten) — re-derive the "let me destroy" pill so
+        // it never lingers after its data is gone.
+        NotificationCenter.default.addObserver(
+            forName: .rememberedSitesChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.refreshDestroyPill()
         }
 
         // In split view, clicking a pane focuses it (global chrome follows).
@@ -189,6 +201,14 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
                event.charactersIgnoringModifiers?.lowercased() == "b" {
                 self.toggleChromeAction(nil)
+                return nil
+            }
+
+            // Cmd+D arms "/destroy" — point at annoying elements to poof them.
+            if event.window === self.window,
+               event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "d" {
+                if let tab = self.tabManager.currentTab { self.armDestroy(tab) }
                 return nil
             }
 
@@ -601,6 +621,12 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             openYouTube: { [weak self] in
                 guard let self, let id = self.chrome.playerVideoID else { return }
                 self.tabManager.openYouTubePage(id: id)
+            },
+            destroy: { [weak self] in
+                guard let self else { return }
+                self.tabManager.currentTab?.destroySaved()
+                // Nothing left to clear on this view — pill returns on reload.
+                self.chrome.destroyAvailable = false
             }
         )
     }
@@ -870,6 +896,13 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
 
     // MARK: - Navigation
 
+    /// Arm "/destroy" mode on a tab: point at annoying elements to poof them.
+    private func armDestroy(_ tab: BrowserTab) {
+        tab.webView.evaluateJavaScript("window.AiAiDestroy && AiAiDestroy.arm()", completionHandler: nil)
+        chrome.showToast("Destroy mode — click annoying things to poof them · Esc to stop")
+        focusWebView()
+    }
+
     func navigate(_ text: String) {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, let tab = tabManager.currentTab else { return }
@@ -925,6 +958,10 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             tab.markActive()
             chrome.showToast("This tab will rot again if left unused")
             focusWebView()
+            return
+        }
+        if input == "/destroy" {
+            armDestroy(tab)
             return
         }
 
@@ -1263,7 +1300,14 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         let tab = tabManager.currentTab
         chrome.currentHost = tab?.webView.url?.host ?? ""
         chrome.playerVideoID = (tab?.isAiAiPlayer == true) ? tab?.playerVideoID : nil
+        refreshDestroyPill()
         refreshAIState()
+    }
+
+    /// The "let me destroy" pill is purely a reflection of the current site's
+    /// saved destructions — derive it in one place so it can't drift.
+    private func refreshDestroyPill() {
+        chrome.destroyAvailable = RememberedSites.hasDestroyed(tabManager.currentTab?.webView.url?.host)
     }
 
     private func refreshAIState() {

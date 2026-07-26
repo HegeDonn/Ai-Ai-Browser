@@ -1,6 +1,13 @@
 import Foundation
 import WebKit
 
+extension Notification.Name {
+    /// Posted whenever remembered-site data changes in a way the chrome must
+    /// reflect (forgetting a site, editing its destroyed elements). Derived UI
+    /// like the "let me destroy" pill observes this so it can never go stale.
+    static let rememberedSitesChanged = Notification.Name("aiaiRememberedSitesChanged")
+}
+
 /// Private by default: all site data (cookies, cache, storage) is wiped on
 /// launch and quit, except for sites the user explicitly blessed with
 /// "/remember" in the address bar. The list itself is the only persistence.
@@ -9,21 +16,25 @@ struct SiteRecord: Codable {
     var allowPopups = false
     /// Names of skills that run automatically each time this site loads.
     var autoSkills: [String] = []
+    /// CSS selectors of elements the user destroyed here, re-hidden on load.
+    var destroyed: [String] = []
 
-    enum CodingKeys: String, CodingKey { case host, allowPopups, autoSkills }
+    enum CodingKeys: String, CodingKey { case host, allowPopups, autoSkills, destroyed }
 
-    init(host: String, allowPopups: Bool = false, autoSkills: [String] = []) {
+    init(host: String, allowPopups: Bool = false, autoSkills: [String] = [], destroyed: [String] = []) {
         self.host = host
         self.allowPopups = allowPopups
         self.autoSkills = autoSkills
+        self.destroyed = destroyed
     }
 
-    // Tolerate older records saved before autoSkills / allowPopups existed.
+    // Tolerate older records saved before these fields existed.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         host = try c.decode(String.self, forKey: .host)
         allowPopups = (try? c.decode(Bool.self, forKey: .allowPopups)) ?? false
         autoSkills = (try? c.decode([String].self, forKey: .autoSkills)) ?? []
+        destroyed = (try? c.decode([String].self, forKey: .destroyed)) ?? []
     }
 }
 
@@ -73,6 +84,7 @@ enum RememberedSites {
         let after = before.filter { !sameSite($0.host, host) }
         guard after.count != before.count else { return false }
         save(after)
+        NotificationCenter.default.post(name: .rememberedSitesChanged, object: nil)
         return true
     }
 
@@ -126,6 +138,41 @@ enum RememberedSites {
         }
         items[index].autoSkills = list
         save(items)
+    }
+
+    // Destroyed elements — CSS selectors re-hidden on every load of this site.
+    // Stored on the site record, so "/forget" drops them along with the site.
+    static func destroyed(_ host: String) -> [String] {
+        records.first { sameSite($0.host, host) }?.destroyed ?? []
+    }
+
+    static func hasDestroyed(_ host: String?) -> Bool {
+        guard let host else { return false }
+        return !destroyed(host).isEmpty
+    }
+
+    @discardableResult
+    static func addDestroyed(_ host: String, selector: String) -> Bool {
+        var items = records
+        guard let index = items.firstIndex(where: { sameSite($0.host, host) }),
+              !items[index].destroyed.contains(selector) else { return false }
+        items[index].destroyed.append(selector)
+        save(items)
+        NotificationCenter.default.post(name: .rememberedSitesChanged, object: nil)
+        return true
+    }
+
+    static func clearDestroyed(_ host: String) {
+        var items = records
+        guard let index = items.firstIndex(where: { sameSite($0.host, host) }) else { return }
+        items[index].destroyed.removeAll()
+        save(items)
+        NotificationCenter.default.post(name: .rememberedSitesChanged, object: nil)
+    }
+
+    /// Every remembered site that has destroyed elements (for Settings restore).
+    static func sitesWithDestroyed() -> [String] {
+        records.filter { !$0.destroyed.isEmpty }.map(\.host).sorted()
     }
 
     // Matching here uses the shared sameSite (SiteHost.swift) — the same
