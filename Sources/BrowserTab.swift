@@ -14,10 +14,17 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published var progress: Double = 0
     @Published var canGoBack = false
     @Published var canGoForward = false
+    /// Whether AI can help on this tab's page (same test the main-window pill
+    /// uses), computed per tab on load so the tabs window can badge only the
+    /// tabs where AI is actually available.
+    @Published var aiUsable = false
 
     // Tab rot & preview (for the /tabs panel): unused tabs fade and close,
     // unless remembered or /paused. Snapshots feed the preview filmstrip.
     static let rotLifetime: TimeInterval = 20 * 60
+    // A forgotten blank start page has no value, so it rots fast — a minute of
+    // no use and it quietly goes away (the sweep keeps the last tab alive).
+    static let startPageRotLifetime: TimeInterval = 60
     @Published var snapshot: NSImage?
     @Published var rotPaused = false
     private(set) var lastActiveAt = Date()
@@ -141,6 +148,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     func load(_ url: URL) {
         hasContent = true
+        aiUsable = false   // clears the tab's AI badge until the new page is judged
         markActive()
         webView.load(URLRequest(url: url))
     }
@@ -203,13 +211,21 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         webView.evaluateJavaScript("window.AiAiDestroy && AiAiDestroy.destroyAll(\(json))", completionHandler: nil)
     }
 
-    /// Immune tabs never rot: the start page, /paused tabs, remembered sites.
+    /// Immune tabs never rot: /paused tabs and remembered sites. The blank
+    /// start page does rot now (fast), so it isn't listed here.
     var isImmuneToRot: Bool {
-        isStartPage || rotPaused || RememberedSites.isRemembered(host)
+        rotPaused || RememberedSites.isRemembered(host)
+    }
+
+    /// How long this tab may sit idle before it rots. The blank start page has
+    /// a much shorter fuse than a normal tab.
+    var rotLifetime: TimeInterval {
+        isStartPage ? Self.startPageRotLifetime : Self.rotLifetime
     }
 
     /// Whether this tab shows a pizza-clock at all. Remembered sites and the
-    /// start page have no clock; /paused tabs keep theirs (frozen).
+    /// start page have no clock; /paused tabs keep theirs (frozen). The start
+    /// page's minute-long fuse doesn't need a visible countdown.
     var showsRotClock: Bool {
         !isStartPage && !RememberedSites.isRemembered(host)
     }
@@ -217,14 +233,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// Fraction of life remaining (1 = fresh, 0 = about to rot), ignoring the
     /// pause state — the pie's fill.
     var rotFraction: Double {
-        let remaining = Self.rotLifetime - Date().timeIntervalSince(lastActiveAt)
-        return min(1, max(0, remaining / Self.rotLifetime))
+        let remaining = rotLifetime - Date().timeIntervalSince(lastActiveAt)
+        return min(1, max(0, remaining / rotLifetime))
     }
 
     /// Seconds until this tab rots, or nil if immune (used for closing).
     var rotRemaining: TimeInterval? {
         if isImmuneToRot { return nil }
-        return max(0, Self.rotLifetime - Date().timeIntervalSince(lastActiveAt))
+        return max(0, rotLifetime - Date().timeIntervalSince(lastActiveAt))
     }
 
     // MARK: - Snapshot
@@ -400,6 +416,12 @@ extension BrowserTab: WKNavigationDelegate {
         // The page loads normally (old content returns); the "let me destroy" pill
         // is derived by the controller via onPageLoaded, and re-clears on tap.
         manager?.onPageLoaded?(self)
+        // Judge whether AI can help on this page (same test as the main pill),
+        // per tab — drives the purple aye-aye badge in the tabs window.
+        webView.evaluateJavaScript("document.body.innerText.slice(0, 1500)") { [weak self] value, _ in
+            let text = (value as? String) ?? ""
+            self?.aiUsable = PageAI.isAvailable && text.count > 200 && PageAI.languageSupported(text)
+        }
         if muteOnLoad {
             // This tab is for the comments, not for watching — so pause AND mute
             // the video, which also stops the ad from autoplaying. The video/ad

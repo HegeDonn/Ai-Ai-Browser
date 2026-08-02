@@ -1,6 +1,6 @@
 import SwiftUI
 
-private let panelAccent = Color(red: 0.55, green: 0.42, blue: 1.0)
+private let panelAccent = Palette.accent
 
 /// Distance from a rect's centre to a point — for nearest-card drop targeting.
 func dist(_ rect: CGRect, _ p: CGPoint) -> CGFloat {
@@ -104,6 +104,15 @@ struct TabsWindowView: View {
             CloseDot { chrome.tabsPanelVisible = false }
                 .padding(.leading, 20)
                 .padding(.top, 12)
+
+            // New-tab affordance mirrored opposite the close dot, tucked into
+            // the header's trailing edge so it costs the list no vertical room.
+            HStack {
+                Spacer()
+                NewTabDot { chrome.actions.newTab() }
+                    .padding(.trailing, 20)
+                    .padding(.top, 12)
+            }
         }
     }
 
@@ -117,7 +126,11 @@ struct TabsWindowView: View {
                            tabs.currentIndex = index
                            chrome.actions.raiseWindow()   // pop the browser up front
                        },
-                       close: { tabs.close(tab: tab) })
+                       close: { tabs.close(tab: tab) },
+                       askAI: {
+                           tabs.currentIndex = index
+                           chrome.actions.enterAI()
+                       })
             .background(GeometryReader { geo in
                 Color.clear.preference(key: CardFrameKey.self,
                     value: [tab.id: geo.frame(in: .named("slit"))])
@@ -191,12 +204,6 @@ struct DetachedCockpit: View {
                 skillsGrid.padding(10).background(sectionFrame)
             }
             addressRow
-            // The same grabber you dragged out of the browser — click it to
-            // send the bar home. One handle, one meaning, both directions.
-            GrabberHandle()
-                .contentShape(Rectangle())
-                .onTapGesture { chrome.actions.reattachChrome() }
-                .help("Click to move the bar back to the browser window")
         }
     }
 
@@ -230,9 +237,7 @@ struct DetachedCockpit: View {
                 AIInvite(chrome: chrome)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(Capsule().fill(Palette.inset))
+        .addressCapsule(horizontal: 12)
         .padding(6)
         .background(sectionFrame)
     }
@@ -342,7 +347,7 @@ struct CloseDot: View {
     var body: some View {
         Button(action: action) {
             Circle()
-                .fill(Color(red: 1.0, green: 0.37, blue: 0.34))
+                .fill(Palette.close)
                 .frame(width: 13, height: 13)
                 .overlay(
                     Group {
@@ -359,6 +364,31 @@ struct CloseDot: View {
     }
 }
 
+/// A compact "+" dot in the header, sized to match the close dot on the far
+/// side. Glassy and quiet until hovered, when the plus brightens — one tap
+/// opens a fresh tab.
+struct NewTabDot: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Circle()
+                .fill(.white.opacity(hovering ? 0.18 : 0.1))
+                .frame(width: 13, height: 13)
+                .overlay(
+                    Image(systemName: "plus")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundColor(.white.opacity(hovering ? 0.9 : 0.55))
+                )
+                .overlay(Circle().stroke(.white.opacity(0.15), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("New tab")
+    }
+}
+
 struct TabPreviewCard: View {
     @ObservedObject var tab: BrowserTab
     let isCurrent: Bool
@@ -366,11 +396,11 @@ struct TabPreviewCard: View {
     var pairsRight: Bool = false
     let select: () -> Void
     let close: () -> Void
+    var askAI: () -> Void = {}
     @State private var hovering = false
 
     private var pairTint: Color {
-        pairsRight ? Color(red: 0.55, green: 0.80, blue: 1.0)
-                   : Color(red: 0.78, green: 0.67, blue: 1.0)
+        pairsRight ? Palette.pairBlue : Palette.tint
     }
 
     var body: some View {
@@ -402,7 +432,7 @@ struct TabPreviewCard: View {
                                     .font(.system(size: 9, weight: .bold))
                                     .foregroundColor(.white)
                                     .padding(.horizontal, 5).padding(.vertical, 2)
-                                    .background(Capsule().fill(Color(red: 0.86, green: 0.16, blue: 0.16)))
+                                    .background(Capsule().fill(Palette.youtubeRed))
                                     .shadow(radius: 2)
                             }
                             .buttonStyle(.plain)
@@ -420,10 +450,11 @@ struct TabPreviewCard: View {
                         HStack {
                             Spacer()
                             Button(action: close) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 16))
-                                    .foregroundColor(.white.opacity(0.85))
-                                    .shadow(radius: 2)
+                                CornerBadge(fill: .black.opacity(0.55)) {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(.white.opacity(0.9))
+                                }
                             }
                             .buttonStyle(.plain)
                             .padding(6)
@@ -439,6 +470,26 @@ struct TabPreviewCard: View {
                         HStack {
                             Spacer()
                             PizzaClock(tab: tab).padding(6)
+                        }
+                    }
+                }
+
+                // Purple aye-aye, bottom-left: shown ONLY when AI is actually
+                // available for this page (same test as the main-window pill).
+                // Tapping it opens AI for this tab, exactly like the pill.
+                if tab.aiUsable, let mascot = mascotNSImage {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Button(action: askAI) {
+                                CornerBadge(fill: Palette.accent.opacity(0.92)) {
+                                    Image(nsImage: mascot).resizable().scaledToFit().padding(3)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help("Ask Ai-Ai about this page")
+                            .padding(6)
+                            Spacer()
                         }
                     }
                 }
@@ -464,6 +515,25 @@ struct TabPreviewCard: View {
     }
 }
 
+/// One shared style for every circular corner control on a tab card — the AI
+/// mascot, the close button, the pizza clock. Same diameter, stroke and shadow,
+/// so they're a consistent family by construction, not by eyeballing. Only the
+/// fill and the inner glyph vary.
+private struct CornerBadge<Inner: View>: View {
+    var fill: Color
+    @ViewBuilder var inner: Inner
+
+    var body: some View {
+        ZStack {
+            Circle().fill(fill)
+            inner
+            Circle().stroke(.white.opacity(0.3), lineWidth: 1)
+        }
+        .frame(width: 20, height: 20)
+        .shadow(radius: 2)
+    }
+}
+
 // MARK: - Pizza clock (per-tab rot indicator, click to pause/resume)
 
 struct PizzaClock: View {
@@ -474,8 +544,7 @@ struct PizzaClock: View {
             tab.rotPaused.toggle()
             if !tab.rotPaused { tab.markActive() }
         } label: {
-            ZStack {
-                Circle().fill(.black.opacity(0.55))
+            CornerBadge(fill: .black.opacity(0.55)) {
                 if tab.rotPaused {
                     // Two calm bars — paused, not rotting.
                     HStack(spacing: 2) {
@@ -489,9 +558,7 @@ struct PizzaClock: View {
                         .fill(Color.white.opacity(0.85))
                         .padding(3.5)
                 }
-                Circle().stroke(.white.opacity(0.3), lineWidth: 1)
             }
-            .frame(width: 20, height: 20)
         }
         .buttonStyle(.plain)
         .help(tab.rotPaused ? "Paused — click to let this tab rot again"

@@ -10,7 +10,14 @@ enum Palette {   // shared with TabPreviewPanel's detached dock bar
     static let control = Color.white.opacity(0.14)
     static let pill = Color.white.opacity(0.10)
     static let pillActive = Color.white.opacity(0.28)
-    static let accent = Color(red: 0.55, green: 0.42, blue: 1.0)
+    // Brand colors — the single source of truth. Change them here, everywhere follows.
+    static let accent = Color(red: 0.55, green: 0.42, blue: 1.0)     // strong purple
+    static let tint = Color(red: 0.78, green: 0.67, blue: 1.0)       // lighter purple
+    static let pairBlue = Color(red: 0.55, green: 0.80, blue: 1.0)   // split-pane blue
+    static let youtubeRed = Color(red: 0.86, green: 0.16, blue: 0.16)
+    static let destroy = Color(red: 0.42, green: 0.38, blue: 0.34)   // muted brown
+    static let close = Color(red: 1.0, green: 0.37, blue: 0.34)      // red close dot
+    static let paused = Color(red: 0.98, green: 0.70, blue: 0.24)    // amber
 }
 
 extension View {
@@ -18,6 +25,14 @@ extension View {
     /// chrome text stays readable over any page.
     func aiaiGlass<S: Shape>(_ shape: S, tint: Double = 0.5) -> some View {
         glassEffect(.regular.tint(Color.black.opacity(tint)), in: shape)
+    }
+
+    /// The address-field pill surface — one definition for the main dock bar and
+    /// the detached cockpit, so they can't drift apart.
+    func addressCapsule(horizontal: CGFloat = 14) -> some View {
+        padding(.horizontal, horizontal)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(Palette.inset))
     }
 }
 
@@ -151,9 +166,7 @@ struct DockView: View {
                     DestroyPill { chrome.actions.destroy() }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(Palette.inset))
+            .addressCapsule()
             .layoutPriority(1)
 
             // Pills and the /tabs slit show the same thing — never both.
@@ -235,6 +248,39 @@ struct MascotBadge: View {
     }
 }
 
+/// One shared style for the address-bar pills (AI, YouTube, destroy): an
+/// optional icon, an 11pt label, a capsule fill. Only the colour, icon and
+/// label vary — so the pills are a consistent family, not three copies.
+struct BarPill: View {
+    let fill: Color
+    var textColor: Color = .white.opacity(0.9)
+    var icon: Image? = nil
+    var iconSize: CGFloat = 15
+    let label: String
+    var help: String = ""
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let icon {
+                    icon.resizable().scaledToFit()
+                        .frame(width: iconSize, height: iconSize)
+                        .foregroundColor(textColor)
+                }
+                Text(label)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(textColor)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(fill))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
 /// The AI chip in the empty right end of the address bar. Two states:
 /// "AI available" (click → palette) or "<skill> ready" when a background
 /// always-on task has a result waiting (click → open it). Hidden entirely by
@@ -243,37 +289,26 @@ struct AIInvite: View {
     @ObservedObject var chrome: ChromeModel
     @State private var pulse = false
 
-    private static let pausedColor = Color(red: 0.98, green: 0.70, blue: 0.24)
-
     var body: some View {
         let ready = chrome.standingReady
         let paused = chrome.standingPaused && !ready
-        Button {
+        let fill: Color = ready ? Palette.accent
+                        : paused ? Palette.paused
+                        : Palette.accent.opacity(pulse ? 0.42 : 0.24)
+        return BarPill(
+            fill: fill,
+            textColor: (ready || paused) ? .black.opacity(0.85) : .white.opacity(0.85),
+            icon: mascotNSImage.map { Image(nsImage: $0) },
+            iconSize: 16,
+            label: ready ? "\(chrome.standingSkillName) ready" : paused ? "AI paused" : "AI available",
+            help: ready ? "A background skill finished — click to see it"
+                  : paused ? "A background skill was blocked — click to check"
+                  : "Ai-Ai can help with this page"
+        ) {
             if ready { chrome.actions.openStanding() }
             else if paused { chrome.actions.openPaused() }
             else { chrome.actions.enterAI() }
-        } label: {
-            HStack(spacing: 5) {
-                if let mascot = mascotNSImage {
-                    Image(nsImage: mascot).resizable().scaledToFit().frame(width: 16, height: 16)
-                }
-                Text(ready ? "\(chrome.standingSkillName) ready"
-                     : paused ? "AI paused"
-                     : "AI available")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(ready || paused ? .black.opacity(0.85) : .white.opacity(0.85))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(
-                ready ? Palette.accent
-                : paused ? Self.pausedColor
-                : Palette.accent.opacity(pulse ? 0.42 : 0.24)))
         }
-        .buttonStyle(.plain)
-        .help(ready ? "A background skill finished — click to see it"
-              : paused ? "A background skill was blocked — click to check"
-              : "Ai-Ai can help with this page")
         .onAppear {
             withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
                 pulse = true
@@ -286,24 +321,13 @@ struct AIInvite: View {
 /// plays in the Ai-Ai Player, opens the full YouTube page (with comments).
 struct YouTubePill: View {
     let action: () -> Void
-    private static let youtubeRed = Color(red: 0.86, green: 0.16, blue: 0.16)
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: "play.rectangle.fill")
-                    .font(.system(size: 12))
-                    .foregroundColor(.white.opacity(0.9))
-                Text("YouTube")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.9))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Self.youtubeRed.opacity(0.65)))
-        }
-        .buttonStyle(.plain)
-        .help("Open this video on YouTube — with comments")
+        BarPill(fill: Palette.youtubeRed.opacity(0.65),
+                icon: Image(systemName: "play.rectangle.fill"),
+                label: "YouTube",
+                help: "Open this video on YouTube — with comments",
+                action: action)
     }
 }
 
@@ -313,23 +337,11 @@ struct DestroyPill: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let mascot = mascotNSImage {
-                    Image(nsImage: mascot).resizable().scaledToFit().frame(width: 14, height: 14)
-                } else {
-                    Text("🐵").font(.system(size: 11))
-                }
-                Text("let me destroy")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.9))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color(red: 0.42, green: 0.38, blue: 0.34).opacity(0.75)))
-        }
-        .buttonStyle(.plain)
-        .help("Clear the elements you destroyed here before")
+        BarPill(fill: Palette.destroy.opacity(0.75),
+                icon: mascotNSImage.map { Image(nsImage: $0) },
+                label: "let me destroy",
+                help: "Clear the elements you destroyed here before",
+                action: action)
     }
 }
 
@@ -889,8 +901,7 @@ struct TabPill: View {
 
     private var tint: Color {
         guard splitMode else { return .white }
-        return pairsRight ? Color(red: 0.55, green: 0.80, blue: 1.0)   // blue
-                          : Color(red: 0.78, green: 0.67, blue: 1.0)   // purple
+        return pairsRight ? Palette.pairBlue : Palette.tint
     }
 
     var body: some View {
@@ -1045,7 +1056,7 @@ struct BookmarksPanelView: View {
     @State private var hoveredURL: String?
     @FocusState private var renameFocused: Bool
 
-    private let purple = Color(red: 0.78, green: 0.67, blue: 1.0)
+    private let purple = Palette.tint
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1201,7 +1212,7 @@ struct SettingsPanelView: View {
     @State private var expandedPopupsAllowed = false
     @State private var expandedDestroyed = 0
 
-    private let purple = Color(red: 0.78, green: 0.67, blue: 1.0)
+    private let purple = Palette.tint
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1669,7 +1680,7 @@ struct HelpView: View {
                 HStack {
                     Text(key)
                         .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundColor(Color(red: 0.78, green: 0.67, blue: 1.0))
+                        .foregroundColor(Palette.tint)
                         .frame(width: 96, alignment: .leading)
                     Text(description)
                         .font(.system(size: 11.5))

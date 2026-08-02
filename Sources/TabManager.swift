@@ -238,7 +238,9 @@ final class TabManager: NSObject, ObservableObject {
     }
 
     /// Close tabs that have rotted — never the current tab (you're looking at
-    /// it), never immune tabs (remembered / paused / start page). In split
+    /// it), never immune tabs (remembered / paused). The blank start page now
+    /// rots too (fast), but the current-tab exclusion means a window never ends
+    /// up empty: if the sole start page is the one you're on, it stays. In split
     /// view a rotted tab empties in place (close handles that).
     private func closeRottedTabs() {
         let victims = tabs.enumerated().filter { index, tab in
@@ -247,6 +249,8 @@ final class TabManager: NSObject, ObservableObject {
         for tab in victims {
             close(tab: tab)
         }
+        // Belt and braces: a rot sweep must never leave a window with no tabs.
+        if tabs.isEmpty { newTab() }
     }
 
     /// Refresh preview snapshots while the /tabs panel is open. Remembered

@@ -333,7 +333,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         let view = NSView()
         view.wantsLayer = true
         view.layer?.borderWidth = 0
-        view.layer?.borderColor = NSColor(red: 0.55, green: 0.42, blue: 1.0, alpha: 0.9).cgColor
+        view.layer?.borderColor = NSColor(Palette.accent).withAlphaComponent(0.9).cgColor
         return view
     }
 
@@ -790,6 +790,10 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             positionTabsWindow(panel)
             tabManager.refreshPanelSnapshots()
             panel.orderFront(nil)   // moveToActiveSpace → opens on the browser's Space
+            // The address bar always travels with the tabs: however the window
+            // was opened (grabber drag, pill fling, or /tabs), the chrome
+            // detaches into the cockpit so there's one consistent end state.
+            setChromeDetached(true)
         } else {
             // Never leave the browser with no address bar anywhere: closing
             // the tabs window sends a detached chrome home first.
