@@ -11,7 +11,7 @@ APP_NAME="Ai-Ai Browser"
 ARCH=$(uname -m)
 # Build outside the project folder: Desktop is iCloud-synced, and the file
 # provider re-stamps xattrs on the bundle, which breaks codesign.
-BUILD_DIR="$HOME/Library/Caches/aiai-build"
+BUILD_DIR="${AIAI_BUILD_DIR:-$HOME/Library/Caches/aiai-build}"
 APP="$BUILD_DIR/$APP_NAME.app"
 
 # ── Icon: generate .icns from the mascot PNG once ───────────────────────
@@ -35,12 +35,32 @@ echo "==> Compiling ($ARCH)..."
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
+# CommandLineTools 27+ omits libSwiftUIMacros.dylib needed by MacOSX27.sdk;
+# prefer MacOSX26.sdk (matching our deployment target) when building via CLT.
+SDK_FLAGS=()
+DEV_DIR=$(xcode-select -p 2>/dev/null || true)
+if [ "$DEV_DIR" = "/Library/Developer/CommandLineTools" ] \
+   && [ ! -f "$DEV_DIR/usr/lib/swift/host/plugins/libSwiftUIMacros.dylib" ] \
+   && [ -d "$DEV_DIR/SDKs/MacOSX26.sdk" ]; then
+    SDK_FLAGS=(-sdk "$DEV_DIR/SDKs/MacOSX26.sdk")
+fi
+
 swiftc \
+    "${SDK_FLAGS[@]}" \
     -O \
     -swift-version 5 \
     -target "$ARCH-apple-macos26.0" \
     Sources/*.swift \
     -o "$APP/Contents/MacOS/$APP_NAME"
+
+swiftc \
+    "${SDK_FLAGS[@]}" \
+    -O \
+    -swift-version 5 \
+    -target "$ARCH-apple-macos26.0" \
+    Sources/MCPProtocol.swift \
+    MCP/main.swift \
+    -o "$APP/Contents/MacOS/aiai-mcp"
 
 # ── Assemble bundle ──────────────────────────────────────────────────────
 cp Info.plist "$APP/Contents/"
@@ -53,9 +73,11 @@ cp Resources/destroy.js "$APP/Contents/Resources/"
 # iCloud's file provider re-stamps xattrs on Desktop folders, which makes
 # codesign fail intermittently — strip and retry once if needed.
 xattr -cr "$APP"
+codesign --force --sign - "$APP/Contents/MacOS/aiai-mcp" 2>/dev/null || true
 if ! codesign --force --sign - "$APP" 2>/dev/null; then
     sleep 1
     xattr -cr "$APP"
+    codesign --force --sign - "$APP/Contents/MacOS/aiai-mcp"
     codesign --force --sign - "$APP"
 fi
 

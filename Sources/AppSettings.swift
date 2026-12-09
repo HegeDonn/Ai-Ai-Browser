@@ -30,6 +30,38 @@ enum SearchEngine: String, CaseIterable {
     }
 }
 
+/// How local MCP clients (Claude, Antigravity, etc.) may interact with tabs.
+/// Ephemeral/public tabs work freely unless `.off`; `/remember`ed sites follow
+/// this policy so signed-in sessions stay protected unless blessed.
+enum MCPAccessMode: String, CaseIterable {
+    case askRemembered
+    case allowAll
+    case publicOnly
+    case off
+
+    var label: String {
+        switch self {
+        case .askRemembered: return "Ask per site"
+        case .allowAll: return "Allow all"
+        case .publicOnly: return "Public only"
+        case .off: return "Off"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .askRemembered:
+            return "Public tabs work freely; signed-in (/remember) sites ask first."
+        case .allowAll:
+            return "Agents can control any tab, including signed-in (/remember) sites."
+        case .publicOnly:
+            return "Agents can only use non-remembered tabs; signed-in sites stay off-limits."
+        case .off:
+            return "The local MCP socket is closed; external agents cannot connect."
+        }
+    }
+}
+
 /// The few knobs Ai-Ai has. Good defaults; the settings panel mostly informs.
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
@@ -69,6 +101,13 @@ final class AppSettings: ObservableObject {
     @Published var playerChoice: AiAiPlayer.Choice {
         didSet { UserDefaults.standard.set(playerChoice.rawValue, forKey: "playerChoice") }
     }
+    /// Local MCP server policy (see MCPServer.swift).
+    @Published var mcpAccessMode: MCPAccessMode {
+        didSet {
+            UserDefaults.standard.set(mcpAccessMode.rawValue, forKey: "mcpAccessMode")
+            onChange?()
+        }
+    }
 
     private init() {
         let defaults = UserDefaults.standard
@@ -88,6 +127,7 @@ final class AppSettings: ObservableObject {
         splitAspectRatio = defaults.double(forKey: "splitAspectRatio")
         searchEngine = SearchEngine(rawValue: defaults.string(forKey: "searchEngine") ?? "") ?? .qwant
         playerChoice = AiAiPlayer.Choice(rawValue: defaults.string(forKey: "playerChoice") ?? "") ?? .ask
+        mcpAccessMode = MCPAccessMode(rawValue: defaults.string(forKey: "mcpAccessMode") ?? "") ?? .askRemembered
     }
 
     private func save(_ key: String, _ value: Bool) {

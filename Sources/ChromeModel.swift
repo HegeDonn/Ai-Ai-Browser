@@ -71,6 +71,12 @@ final class ChromeModel: ObservableObject {
     @Published var pathSuggestions: [PathSuggestion] = []
     @Published var suggestionSelection: Int?
 
+    /// Optional section anchor ("mcp", "privacy", …) to scroll to when opening /settings.
+    @Published var settingsScrollTarget: String?
+
+    /// Active MCP approval or human-login handoff banner floating at the top.
+    @Published var mcpPrompt: MCPPrompt?
+
     /// Actions wired up by BrowserWindowController so SwiftUI views can
     /// drive the browser without holding a reference to the controller.
     struct Actions {
@@ -99,6 +105,11 @@ final class ChromeModel: ObservableObject {
         var askHelp: (String) -> Void = { _ in }
         var openYouTube: () -> Void = {}
         var destroy: () -> Void = {}
+        var mcpAllowSession: () -> Void = {}
+        var mcpAllowAlways: () -> Void = {}
+        var mcpDeny: () -> Void = {}
+        var mcpHumanContinue: (Bool) -> Void = { _ in }
+        var mcpHumanCancel: () -> Void = {}
     }
     var actions = Actions()
 
@@ -134,6 +145,17 @@ struct HelpMessage: Identifiable {
     let id = UUID()
     let isUser: Bool
     var text: String
+}
+
+/// Interactive banner shown when an MCP agent asks to access a remembered site
+/// or hands control to the human user for a login / 2FA step.
+struct MCPPrompt: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case sitePermission(host: String)
+        case waitForHuman(message: String, alreadyRemembered: Bool)
+    }
+    let id = UUID()
+    var kind: Kind
 }
 
 /// The blank-page URL a start page reports — one spelling for every check.

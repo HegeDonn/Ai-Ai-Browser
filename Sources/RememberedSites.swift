@@ -14,16 +14,19 @@ extension Notification.Name {
 struct SiteRecord: Codable {
     var host: String
     var allowPopups = false
+    /// Whether MCP agents may interact with this remembered site without asking.
+    var allowMCP = false
     /// Names of skills that run automatically each time this site loads.
     var autoSkills: [String] = []
     /// CSS selectors of elements the user destroyed here, re-hidden on load.
     var destroyed: [String] = []
 
-    enum CodingKeys: String, CodingKey { case host, allowPopups, autoSkills, destroyed }
+    enum CodingKeys: String, CodingKey { case host, allowPopups, allowMCP, autoSkills, destroyed }
 
-    init(host: String, allowPopups: Bool = false, autoSkills: [String] = [], destroyed: [String] = []) {
+    init(host: String, allowPopups: Bool = false, allowMCP: Bool = false, autoSkills: [String] = [], destroyed: [String] = []) {
         self.host = host
         self.allowPopups = allowPopups
+        self.allowMCP = allowMCP
         self.autoSkills = autoSkills
         self.destroyed = destroyed
     }
@@ -33,6 +36,7 @@ struct SiteRecord: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         host = try c.decode(String.self, forKey: .host)
         allowPopups = (try? c.decode(Bool.self, forKey: .allowPopups)) ?? false
+        allowMCP = (try? c.decode(Bool.self, forKey: .allowMCP)) ?? false
         autoSkills = (try? c.decode([String].self, forKey: .autoSkills)) ?? []
         destroyed = (try? c.decode([String].self, forKey: .destroyed)) ?? []
     }
@@ -109,6 +113,19 @@ enum RememberedSites {
         guard let index = items.firstIndex(where: { sameSite($0.host, host) }) else { return }
         items[index].allowPopups = allowed
         save(items)
+    }
+
+    // Per-site MCP agent permission — remembering a site does NOT grant it.
+    static func allowsMCP(_ host: String) -> Bool {
+        records.contains { sameSite($0.host, host) && $0.allowMCP }
+    }
+
+    static func setAllowsMCP(_ host: String, _ allowed: Bool) {
+        var items = records
+        guard let index = items.firstIndex(where: { sameSite($0.host, host) }) else { return }
+        items[index].allowMCP = allowed
+        save(items)
+        NotificationCenter.default.post(name: .rememberedSitesChanged, object: nil)
     }
 
     // Standing tasks — skills that auto-run on this remembered site.

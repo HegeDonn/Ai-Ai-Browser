@@ -89,6 +89,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private var skillsHost: NSHostingView<AnyView>!
     private var helpHost: NSHostingView<AnyView>!
     private var paletteHost: NSHostingView<AnyView>!
+    private var mcpBannerHost: NSHostingView<AnyView>!
     private var knobHost: DraggableKnobView<AnyView>!
     private var tabsWindow: NSPanel?
     private var overlayContainer: PassThroughView!
@@ -136,6 +137,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         chrome.aiAvailable = PageAI.isAvailable
         tabManager.onPageLoaded = { [weak self] tab in
             self?.runStandingIfNeeded(tab)
+            MCPServer.shared.refreshHumanBannerForTab(tab)
             if tab === self?.tabManager.currentTab {
                 self?.refreshAIState()
                 self?.refreshDestroyPill()
@@ -258,6 +260,10 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             }
             if self.chrome.tabsPanelVisible {
                 self.chrome.tabsPanelVisible = false
+                return nil
+            }
+            if case .sitePermission = self.chrome.mcpPrompt?.kind {
+                MCPServer.shared.userChoseDeny()
                 return nil
             }
             return event
@@ -585,6 +591,19 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         helpHost.autoresizingMask = [.width, .height]
         helpHost.isHidden = true
         content.addSubview(helpHost)
+
+        // Top-anchored MCP banner (site permission or human sign-in handoff).
+        // Sized tightly to the banner area so the page underneath remains
+        // completely interactive while the user signs in.
+        mcpBannerHost = NSHostingView(rootView: AnyView(MCPBannerView(chrome: chrome)))
+        let bannerW: CGFloat = 580, bannerH: CGFloat = 176
+        mcpBannerHost.frame = NSRect(x: (bounds.width - bannerW) / 2,
+                                     y: bounds.height - bannerH,
+                                     width: bannerW,
+                                     height: bannerH)
+        mcpBannerHost.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
+        mcpBannerHost.isHidden = true
+        content.addSubview(mcpBannerHost)
     }
 
     private func wireActions() {
@@ -627,7 +646,12 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                 self.tabManager.currentTab?.destroySaved()
                 // Nothing left to clear on this view — pill returns on reload.
                 self.chrome.destroyAvailable = false
-            }
+            },
+            mcpAllowSession: { MCPServer.shared.userChoseAllowSession() },
+            mcpAllowAlways: { MCPServer.shared.userChoseAllowAlways() },
+            mcpDeny: { MCPServer.shared.userChoseDeny() },
+            mcpHumanContinue: { remember in MCPServer.shared.userChoseHumanContinue(remember: remember) },
+            mcpHumanCancel: { MCPServer.shared.userChoseHumanCancel() }
         )
     }
 
@@ -695,10 +719,15 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] id in self?.schedulePlayerHide(isPlayer: id != nil) }
             .store(in: &cancellables)
+        chrome.$mcpPrompt
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] prompt in self?.mcpBannerHost.isHidden = (prompt == nil) }
+            .store(in: &cancellables)
         AppSettings.shared.onChange = { [weak self] in
             self?.tabManager.applyPreferences()
             self?.evaluateSplit()
             self?.applyTopBarSetting()
+            MCPServer.shared.syncWithSettings()
         }
         tabManager.startRotTimer()
     }
@@ -775,7 +804,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private func isInChrome(_ view: NSView) -> Bool {
         var v: NSView? = view
         while let current = v {
-            if current === dockStrip || current === topStrip { return true }
+            if current === dockStrip || current === topStrip || current === mcpBannerHost { return true }
             v = current.superview
         }
         return false
@@ -968,6 +997,11 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             armDestroy(tab)
             return
         }
+        if input == "/mcp" || input.hasPrefix("/mcp ") {
+            handleMCPCommand(input)
+            focusWebView()
+            return
+        }
 
         guard let url = resolveURL(input) else { return }
 
@@ -1035,6 +1069,30 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             } else {
                 chrome.showToast("\(domain) wasn't remembered anyway")
             }
+        }
+    }
+
+    private func handleMCPCommand(_ input: String) {
+        let arg = input.dropFirst(4).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch arg {
+        case "allow-all", "all":
+            AppSettings.shared.mcpAccessMode = .allowAll
+            chrome.showToast("MCP: Allow all — agents can control any tab")
+        case "ask":
+            AppSettings.shared.mcpAccessMode = .askRemembered
+            chrome.showToast("MCP: Ask per site — signed-in sites ask first")
+        case "public", "public-only":
+            AppSettings.shared.mcpAccessMode = .publicOnly
+            chrome.showToast("MCP: Public only — signed-in sites stay off-limits")
+        case "off":
+            AppSettings.shared.mcpAccessMode = .off
+            chrome.showToast("MCP: Off — external agents disconnected")
+        default:
+            chrome.helpVisible = false
+            chrome.bookmarksVisible = false
+            chrome.skillsVisible = false
+            chrome.settingsScrollTarget = "mcp"
+            chrome.settingsVisible = true
         }
     }
 

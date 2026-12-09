@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let controller = BrowserWindowController()
         self.controller = controller
+        MCPServer.shared.configure(controller: controller)
         NSApp.mainMenu = MainMenu.build(controller: controller)
         controller.showWindow()
         NSApp.activate(ignoringOtherApps: true)
@@ -32,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        MCPServer.shared.stop()
         controller?.tabManager.saveSession()
         // Remembered sites persist in their own containers automatically; just
         // wipe everything that isn't remembered from the default store.

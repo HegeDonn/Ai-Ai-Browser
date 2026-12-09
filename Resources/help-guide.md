@@ -10,7 +10,7 @@ Ai-Ai is a stripped-down macOS browser. No tab bar, no toolbar, no menus — on 
 
 The bar at the bottom is the search box, the web-address box, and the command line, all in one. Type a web address to go there, type words to search, or type a `/command`. Small colored pills that appear near the bar are your open tabs and quick suggestions — click one, or ignore them. If the whole bar is hidden, click the small handle (the "grabber") under where it was, or press Cmd+B.
 
-Commands: `/ai` (ask the AI about this page or run a skill), `/tabs` (the floating tabs window), `/remember` and `/forget` (keep a site signed in, or wipe it), `/bookmark` (saved links), `/destroy` (remove annoying page elements), `/settings`, `/help`, `/pause` and `/resume` (stop or restart a tab's timer).
+Commands: `/ai` (ask the AI about this page or run a skill), `/tabs` (the floating tabs window), `/remember` and `/forget` (keep a site signed in, or wipe it), `/bookmark` (saved links), `/destroy` (remove annoying page elements), `/mcp` (external MCP agent access), `/settings`, `/help`, `/pause` and `/resume` (stop or restart a tab's timer).
 
 ## Tabs
 
@@ -50,6 +50,13 @@ The AI runs entirely on your Mac using Apple's built-in on-device model. It is f
 Cookie banners, newsletter pop-ups, sticky "subscribe" bars — you can wipe them off any page. Type `/destroy` or press Cmd+D, then click the element you want gone and it puffs away in a little cloud of dust. While destroy mode is on, clicks only remove things — links and buttons won't activate — so you can click freely. Press Esc when you're done.
 
 On a **remembered** site, Ai-Ai saves what you destroyed. The page still loads normally, but the aye-aye shows a small "let me destroy" pill in the address bar — click it and everything you cleared there before poofs away again. To bring elements back, open `/settings`, click the site under Remembered sites, and choose "restore all" (or `/forget` the whole site). On sites you have not remembered, a destroy only lasts until you reload.
+
+## MCP agents (/mcp)
+
+Ai-Ai includes a built-in Model Context Protocol (MCP) server (`aiai-mcp` inside the app bundle) so local AI tools on your Mac — such as Claude Desktop or Antigravity — can open tabs, read pages, click, type, and take screenshots over a private user-only Unix socket (no macOS Screen Recording permission needed).
+
+- Type `/mcp` (or open `/settings` → MCP) to choose how agents may interact with your tabs: **Ask per site** (default — public tabs work freely, signed-in `/remember` sites show a banner asking Allow session / Always on site / Deny), **Allow all**, **Public only**, or **Off** (`/mcp allow-all`, `/mcp ask`, `/mcp public`, `/mcp off`).
+- When an agent hits a login, SSO, or 2FA wall, it can call `wait_for_human` to hand the tab over to you. While that banner is up, the agent is blindfolded (it cannot screenshot or read the page while you enter your password or 2FA) until you click **I'm signed in — Continue**.
 
 ## What Ai-Ai does not do
 

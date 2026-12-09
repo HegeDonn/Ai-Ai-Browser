@@ -24,6 +24,7 @@ Type a URL, a search, or a command:
 | `/tabs` | The floating vertical tabs window |
 | `/bookmarks` `/settings` `/help` | What they say |
 | `/pause` `/resume` | Freeze or resume this tab's rot clock |
+| `/mcp` | Configure MCP access (`ask`, `allow-all`, `public`, `off`) |
 
 On an ultrawide window the browser splits into two panes on its own. Links clicked in one pane open in the other.
 
@@ -52,6 +53,23 @@ With tab isolation on (the default):
 - Remembered sites: one persistent `WKWebsiteDataStore` container per site, holding its cookies, logins and IndexedDB. Deleted from disk on `/forget`.
 - Clicking a link that leaves a remembered site opens a fresh tab in a fresh store, so a logged-in identity cannot ride along to the next site.
 - The default store is purged of anything non-remembered at every launch and quit.
+
+## MCP server
+
+The app bundles a native `stdio` MCP bridge (`aiai-mcp`) that talks to Ai-Ai Browser over a `0600` user-only Unix socket — giving local MCP clients (Claude Desktop, Antigravity, etc.) tab management, DOM reading, element clicking/typing, and zero-permission background tab screenshots:
+
+```json
+{
+  "mcpServers": {
+    "aiai-browser": {
+      "command": "/Applications/Ai-Ai Browser.app/Contents/MacOS/aiai-mcp"
+    }
+  }
+}
+```
+
+- **Remembered-site gating:** By default (`Ask per site`), public tabs work silently while signed-in `/remember` sites raise an in-browser Liquid Glass banner (`Allow session` · `Always on <site>` · `Deny`). Switch globally in `/settings` or via `/mcp allow-all`, `/mcp public`, `/mcp off`.
+- **Private sign-in handoff (`wait_for_human`):** When an agent hits an SSO/password/2FA wall, it hands the tab to you and blindfolds itself (blocking screenshots and DOM reads while you enter credentials) until you click **Continue**.
 
 ## License
 

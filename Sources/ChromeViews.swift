@@ -1196,7 +1196,7 @@ struct SettingsRootView: View {
                 Color.black.opacity(0.35)
                     .contentShape(Rectangle())
                     .onTapGesture { chrome.settingsVisible = false }
-                SettingsPanelView(settings: settings)
+                SettingsPanelView(chrome: chrome, settings: settings)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1206,11 +1206,14 @@ struct SettingsRootView: View {
 /// One flat scrolling list. No trees, no tabs — the chips up top are just
 /// anchors into the same list.
 struct SettingsPanelView: View {
+    @ObservedObject var chrome: ChromeModel
     @ObservedObject var settings: AppSettings
     @State private var sites: [String] = []
     @State private var expandedSite: String?
     @State private var expandedPopupsAllowed = false
+    @State private var expandedMCPAllowed = false
     @State private var expandedDestroyed = 0
+    @State private var copiedMCPConfig = false
 
     private let purple = Palette.tint
 
@@ -1226,6 +1229,7 @@ struct SettingsPanelView: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
                         chip("Privacy", "privacy", proxy)
+                        chip("MCP", "mcp", proxy)
                         chip("Sites", "sites", proxy)
                         chip("General", "general", proxy)
                     }
@@ -1234,6 +1238,7 @@ struct SettingsPanelView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 26) {
                             privacySection.id("privacy")
+                            mcpSection.id("mcp")
                             sitesSection.id("sites")
                             generalSection.id("general")
                             aboutSection
@@ -1241,6 +1246,19 @@ struct SettingsPanelView: View {
                         .padding(.horizontal, 30)
                         .padding(.bottom, 20)
                     }
+                }
+                .onAppear {
+                    if let target = chrome.settingsScrollTarget {
+                        chrome.settingsScrollTarget = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            withAnimation { proxy.scrollTo(target, anchor: .top) }
+                        }
+                    }
+                }
+                .onChange(of: chrome.settingsScrollTarget) { _, target in
+                    guard let target else { return }
+                    chrome.settingsScrollTarget = nil
+                    withAnimation { proxy.scrollTo(target, anchor: .top) }
                 }
             }
 
@@ -1270,6 +1288,43 @@ struct SettingsPanelView: View {
                       isOn: $settings.warnFraudulentSites)
             infoRow("Third-party cookies", value: "always blocked")
             footnote("Everything else is wiped when a tab closes or Ai-Ai quits.")
+        }
+    }
+
+    private var mcpSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header("MCP AGENTS")
+            HStack {
+                Text("External AI control")
+                    .font(.system(size: 13))
+                    .foregroundColor(.white)
+                Spacer(minLength: 0)
+                HStack(spacing: 10) {
+                    cycleButton("‹") { cycleMCPMode(-1) }
+                    Text(settings.mcpAccessMode.label)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundColor(purple)
+                        .frame(minWidth: 110)
+                    cycleButton("›") { cycleMCPMode(1) }
+                }
+            }
+            footnote(settings.mcpAccessMode.summary)
+            HStack {
+                Text("MCP server config")
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.75))
+                Spacer(minLength: 0)
+                Button(copiedMCPConfig ? "copied ✓" : "copy JSON") {
+                    copyMCPConfig()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundColor(copiedMCPConfig ? Palette.accent : purple)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.white.opacity(0.10)))
+            }
+            footnote("Connects Claude Desktop, Antigravity, or other local MCP clients over a user-only Unix socket. During sign-in handoffs, the agent is blindfolded until you click Continue.")
         }
     }
 
@@ -1311,6 +1366,7 @@ struct SettingsPanelView: View {
                 } else {
                     expandedSite = site
                     expandedPopupsAllowed = RememberedSites.allowsPopups(site)
+                    expandedMCPAllowed = RememberedSites.allowsMCP(site)
                     expandedDestroyed = RememberedSites.destroyed(site).count
                 }
             }
@@ -1324,6 +1380,23 @@ struct SettingsPanelView: View {
                     }
                 )) {
                     Text("Allow pop-up windows")
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.85))
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(Palette.accent)
+                .padding(.leading, 18)
+                .padding(.bottom, 2)
+
+                Toggle(isOn: Binding(
+                    get: { expandedMCPAllowed },
+                    set: { allowed in
+                        expandedMCPAllowed = allowed
+                        RememberedSites.setAllowsMCP(site, allowed)
+                    }
+                )) {
+                    Text("Always allow MCP agents")
                         .font(.system(size: 12))
                         .foregroundColor(.white.opacity(0.85))
                 }
@@ -1520,6 +1593,190 @@ struct SettingsPanelView: View {
         let next = (index + direction + choices.count) % choices.count
         settings.playerChoice = choices[next]
     }
+
+    private func cycleMCPMode(_ direction: Int) {
+        let modes = MCPAccessMode.allCases
+        guard let index = modes.firstIndex(of: settings.mcpAccessMode) else { return }
+        let next = (index + direction + modes.count) % modes.count
+        settings.mcpAccessMode = modes[next]
+    }
+
+    private func copyMCPConfig() {
+        let defaultPath = "/Applications/Ai-Ai Browser.app/Contents/MacOS/aiai-mcp"
+        let bundledPath = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/MacOS/aiai-mcp").path
+        let binaryPath = FileManager.default.isExecutableFile(atPath: defaultPath)
+            ? defaultPath : bundledPath
+        let snippet = """
+        {
+          "mcpServers": {
+            "aiai-browser": {
+              "command": "\(binaryPath)"
+            }
+          }
+        }
+        """
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(snippet, forType: .string)
+        copiedMCPConfig = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            copiedMCPConfig = false
+        }
+    }
+}
+
+// MARK: - MCP agent permission & sign-in handoff banner
+
+struct MCPBannerView: View {
+    @ObservedObject var chrome: ChromeModel
+    @State private var rememberLogin = false
+
+    var body: some View {
+        if let prompt = chrome.mcpPrompt {
+            VStack(spacing: 0) {
+                card(for: prompt)
+                    .padding(.top, AppSettings.shared.showTopBar && chrome.chromeVisible && !chrome.chromeDetached ? 56 : 14)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: prompt.id) { _, _ in
+                rememberLogin = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func card(for prompt: MCPPrompt) -> some View {
+        switch prompt.kind {
+        case .sitePermission(let host):
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    if let mascot = mascotNSImage {
+                        Image(nsImage: mascot).resizable().scaledToFit()
+                            .frame(width: 24, height: 24)
+                    }
+                    HStack(spacing: 5) {
+                        Text("MCP agent wants access to")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.white.opacity(0.92))
+                        Text(host)
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundColor(Palette.tint)
+                    }
+                    Spacer(minLength: 0)
+                    Text("signed in")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.black.opacity(0.8))
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Capsule().fill(Palette.paused))
+                }
+                HStack(spacing: 8) {
+                    primaryButton("Allow session") {
+                        chrome.actions.mcpAllowSession()
+                    }
+                    secondaryButton("Always on \(host)") {
+                        chrome.actions.mcpAllowAlways()
+                    }
+                    Spacer(minLength: 0)
+                    Button("Deny") { chrome.actions.mcpDeny() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.white.opacity(0.6))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(width: 540)
+            .aiaiGlass(RoundedRectangle(cornerRadius: 18), tint: 0.65)
+            .overlay(
+                RoundedRectangle(cornerRadius: 18)
+                    .stroke(Palette.accent.opacity(0.55), lineWidth: 1)
+            )
+
+        case .waitForHuman(let message, let alreadyRemembered):
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    if let mascot = mascotNSImage {
+                        Image(nsImage: mascot).resizable().scaledToFit()
+                            .frame(width: 24, height: 24)
+                    }
+                    Text("Waiting for you")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white)
+                    Text("agent blindfolded while you sign in")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(Palette.tint)
+                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .background(Capsule().fill(Palette.accent.opacity(0.22)))
+                    Spacer(minLength: 0)
+                }
+                Text(message)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(.white.opacity(0.9))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(4)
+                HStack(spacing: 12) {
+                    if !alreadyRemembered {
+                        Button {
+                            rememberLogin.toggle()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: rememberLogin ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(rememberLogin ? Palette.accent : .white.opacity(0.55))
+                                Text("Remember login (/remember)")
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(.white.opacity(0.82))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Cancel") { chrome.actions.mcpHumanCancel() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.white.opacity(0.6))
+                    primaryButton("I'm signed in — Continue") {
+                        chrome.actions.mcpHumanContinue(rememberLogin)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(width: 560)
+            .aiaiGlass(RoundedRectangle(cornerRadius: 18), tint: 0.65)
+            .overlay(
+                RoundedRectangle(cornerRadius: 18)
+                    .stroke(Palette.accent.opacity(0.55), lineWidth: 1)
+            )
+        }
+    }
+
+    private func primaryButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.black.opacity(0.88))
+                .padding(.horizontal, 13)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Palette.accent))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func secondaryButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.white.opacity(0.9))
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Color.white.opacity(0.14)))
+        }
+        .buttonStyle(.plain)
+    }
 }
 
 // MARK: - AI answer panel (floats above the dock in /ai mode)
@@ -1688,7 +1945,7 @@ struct HelpView: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .padding(.vertical, 3.5)
+                .padding(.vertical, 3)
             }
             Spacer(minLength: 0)
         }
@@ -1805,6 +2062,7 @@ struct HelpView: View {
         ("/pause", "Stop this tab from rotting"),
         ("/resume", "Let this tab rot again"),
         ("/destroy", "Poof away annoying page elements (⌘D)"),
+        ("/mcp", "MCP external agent settings"),
         ("/settings", "What Ai-Ai remembers"),
         ("/help", "This help"),
         ("⌘⌥ ← →", "Switch tabs (or ⌃ Tab)"),

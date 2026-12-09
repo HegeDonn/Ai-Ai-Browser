@@ -96,8 +96,8 @@ struct URLBarField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         /// All address-bar commands, alphabetical — the ↑/↓ cycle order.
-        static let commands = ["/ai", "/bookmark", "/destroy", "/forget", "/help", "/pause",
-                               "/remember", "/resume", "/settings", "/skills", "/tabs"]
+        static let commands = ["/ai", "/bookmark", "/destroy", "/forget", "/help", "/mcp",
+                               "/pause", "/remember", "/resume", "/settings", "/skills", "/tabs"]
 
         var chrome: ChromeModel
         var lastFocusToken = 0
