@@ -146,9 +146,19 @@ final class SocketLineReader {
 
 enum MCPCatalog {
     static let serverName = "aiai-browser"
-    static let serverVersion = "1.9"
+    static let serverVersion = "1.10"
     static let supportedVersions: Set<String> = ["2024-11-05", "2025-03-26", "2025-06-18"]
     static let defaultProtocolVersion = "2024-11-05"
+
+    /// Behavioral guidance returned during MCP `initialize` so every connected
+    /// assistant (Antigravity, Claude Desktop, etc.) acts visibly in the browser.
+    static let serverInstructions = """
+    Ai-Ai Browser MCP Guidelines:
+    1. ACT VISIBLY IN THE WEBPAGE FIRST: Whenever the user messages from Ai-Ai Browser (/antigravity or /claude chat) or asks for help while viewing a webpage, ALWAYS default to working directly inside the open webpage or visible Ai-Ai Browser tabs (reading the page, filling forms, clicking buttons, navigating, or opening tabs so the user can watch). Do NOT run silent background web searches instead of using the website unless the user explicitly asks for a background search or the open site genuinely cannot do what was asked.
+    2. ELEMENT REFS: Call `get_elements` or `read_page` first to get numeric `[ref]` IDs, then pass `ref` to `click` or `type_text` for reliable interaction.
+    3. LOGINS & CAPTCHAS: Never ask for or type user passwords, 2FA codes, or CAPTCHAs. Call `wait_for_human` so the user can complete sign-in or verification privately while the agent is blindfolded.
+    4. COMPANION CHAT: When replying to a message from `wait_for_browser_chat` or `get_browser_chat`, send your answer back into the browser UI via `reply_to_browser_chat` (and use `set_browser_chat_status` for progress updates). If the user sends `/bye`, disconnect cleanly without re-arming the listener.
+    """
 
     static func negotiatedVersion(for clientVersion: String?) -> String {
         if let v = clientVersion, supportedVersions.contains(v) { return v }
@@ -164,7 +174,8 @@ enum MCPCatalog {
             "serverInfo": [
                 "name": serverName,
                 "version": serverVersion
-            ]
+            ],
+            "instructions": serverInstructions
         ]
     }
 
@@ -347,7 +358,7 @@ enum MCPCatalog {
         ),
         tool(
             name: "get_browser_chat",
-            description: "Fetch any queued user messages from Ai-Ai Browser's /antigravity or /claude chat window along with recent chat history and the active tab.",
+            description: "Fetch any queued user messages from Ai-Ai Browser's /antigravity or /claude chat window along with recent chat history and the active tab. Default to acting visibly on the active webpage (clicking, typing, navigating in Ai-Ai Browser) rather than running silent background searches unless explicitly asked.",
             properties: [
                 "assistant": prop("string", "Assistant identifier ('antigravity' or 'claude', optional).")
             ],
@@ -355,7 +366,7 @@ enum MCPCatalog {
         ),
         tool(
             name: "wait_for_browser_chat",
-            description: "Wait for the user to send a message in Ai-Ai Browser's /antigravity or /claude chat window (returns immediately if a message is already queued).",
+            description: "Wait for the user to send a message in Ai-Ai Browser's /antigravity or /claude chat window (returns immediately if a message is already queued). Always prefer fulfilling requests visibly on the open webpage or in Ai-Ai Browser tabs rather than silent background searches unless explicitly requested.",
             properties: [
                 "assistant": prop("string", "Assistant identifier ('antigravity' or 'claude', default: 'antigravity')."),
                 "timeout_seconds": prop("integer", "Seconds to wait before returning idle (default: 55, max: 3600).")

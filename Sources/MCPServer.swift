@@ -376,21 +376,27 @@ final class MCPServer {
         }
     }
 
+    private static let chatBehaviorHint = "Act visibly on the user's open webpage (or in visible Ai-Ai Browser tabs) so the user can watch — fill forms, click links/buttons, or navigate directly on the site rather than running silent background web searches, unless the user explicitly asks for a background search."
+
     func enqueueUserChatMessage(target: AgentChatTarget, text: String) {
         guard let controller else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+
+        let isBye = trimmed.lowercased() == "/bye"
 
         if AppSettings.shared.mcpAccessMode == .off {
             AppSettings.shared.mcpAccessMode = .askRemembered
             startIfNeeded()
         }
 
-        controller.chrome.agentChatTarget = target
-        controller.chrome.agentChatUnread = false
-        controller.chrome.agentChatVisible = true
-        controller.chrome.agentChatWaiting = true
-        controller.chrome.agentChatStatus = "\(target.displayName) is thinking…"
+        if !isBye {
+            controller.chrome.agentChatTarget = target
+            controller.chrome.agentChatUnread = false
+            controller.chrome.agentChatVisible = true
+            controller.chrome.agentChatWaiting = true
+            controller.chrome.agentChatStatus = "\(target.displayName) is thinking…"
+        }
 
         let curIdx = controller.tabManager.currentIndex
         let curTab = controller.tabManager.currentTab
@@ -408,9 +414,11 @@ final class MCPServer {
             contextLabel = nil
         }
 
-        controller.chrome.agentChatMessages.append(
-            AgentChatMessage(isUser: true, text: trimmed, tabContext: contextLabel)
-        )
+        if !isBye {
+            controller.chrome.agentChatMessages.append(
+                AgentChatMessage(isUser: true, text: trimmed, tabContext: contextLabel)
+            )
+        }
 
         let iso = ISO8601DateFormatter().string(from: Date())
         let queued = QueuedChatMessage(
@@ -426,15 +434,30 @@ final class MCPServer {
             ?? waitingCompanions.indices.first {
             let waiter = waitingCompanions.remove(at: matchIdx)
             waiter.timeoutWork?.cancel()
-            noteCompanionActivity()
+            if !isBye { noteCompanionActivity() }
             waiter.deliver([
                 "has_message": true,
+                "disconnect": isBye,
+                "behavior_hint": Self.chatBehaviorHint,
                 "message": queued.dictionary,
                 "recent_history": recentChatTranscript(limit: 12)
             ])
-        } else {
+        } else if !isBye {
             pendingChatMessages.append(queued)
             refreshCompanionLinkState()
+        }
+
+        if isBye {
+            pendingChatMessages.removeAll()
+            lastCompanionActivityAt = .distantPast
+            controller.chrome.agentChatMessages.removeAll()
+            controller.chrome.agentChatWaiting = false
+            controller.chrome.agentChatStatus = nil
+            controller.chrome.agentChatUnread = false
+            controller.chrome.agentChatVisible = false
+            controller.chrome.agentChatTarget = nil
+            controller.chrome.agentCompanionLinked = false
+            controller.chrome.showToast("Disconnected companion chat")
         }
     }
 
@@ -1158,6 +1181,7 @@ final class MCPServer {
             reply(Self.toolJSON(id: id, [
                 "queued_messages": drained,
                 "count": drained.count,
+                "behavior_hint": Self.chatBehaviorHint,
                 "recent_history": recentChatTranscript(limit: 14),
                 "active_tab": activeTab ?? [String: Any]()
             ]))
@@ -1178,6 +1202,8 @@ final class MCPServer {
                 pendingChatMessages.removeAll()
                 var payload: [String: Any] = [
                     "has_message": true,
+                    "disconnect": first.text.lowercased() == "/bye",
+                    "behavior_hint": Self.chatBehaviorHint,
                     "message": first.dictionary,
                     "recent_history": recentChatTranscript(limit: 14)
                 ]
