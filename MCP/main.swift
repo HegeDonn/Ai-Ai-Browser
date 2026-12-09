@@ -229,6 +229,69 @@ private func toolErrorResponse(id: Any, message: String) -> [String: Any] {
     ]
 }
 
+/// Zero-token background companion listener (`aiai-mcp --wait-chat`).
+/// Sleeps on the Unix socket until the user sends a message in Ai-Ai Browser's
+/// `/antigravity` or `/claude` chat drawer, prints the JSON payload, and exits 0.
+private func runWaitChatMode(args: [String]) -> Never {
+    var assistant = "antigravity"
+    if let idx = args.firstIndex(of: "--assistant"), idx + 1 < args.count {
+        assistant = args[idx + 1].lowercased()
+    }
+
+    while true {
+        let fd = MCPSocket.connectClient()
+        if fd < 0 {
+            sleep(1)
+            continue
+        }
+
+        let request: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": [
+                "name": "wait_for_browser_chat",
+                "arguments": [
+                    "assistant": assistant,
+                    "timeout_seconds": 3600
+                ]
+            ]
+        ]
+
+        guard MCPSocket.writeFrame(fd, jsonObject: request) else {
+            Darwin.close(fd)
+            sleep(1)
+            continue
+        }
+
+        let reader = SocketLineReader(fd: fd)
+        guard let line = reader.readLine(), !line.isEmpty else {
+            Darwin.close(fd)
+            sleep(1)
+            continue
+        }
+        Darwin.close(fd)
+
+        if let rpc = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+           let result = rpc["result"] as? [String: Any],
+           let content = result["content"] as? [[String: Any]],
+           let text = content.first?["text"] as? String,
+           let textData = text.data(using: .utf8),
+           let inner = (try? JSONSerialization.jsonObject(with: textData)) as? [String: Any],
+           (inner["has_message"] as? Bool) == true {
+            print(text)
+            fflush(stdout)
+            exit(0)
+        }
+
+        usleep(300_000)
+    }
+}
+
+if CommandLine.arguments.contains("--wait-chat") {
+    runWaitChatMode(args: CommandLine.arguments)
+}
+
 let transport = StdioTransport()
 let inflight = DispatchGroup()
 

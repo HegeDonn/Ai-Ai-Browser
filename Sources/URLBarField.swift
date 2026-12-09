@@ -96,8 +96,9 @@ struct URLBarField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         /// All address-bar commands, alphabetical — the ↑/↓ cycle order.
-        static let commands = ["/ai", "/bookmark", "/destroy", "/forget", "/help", "/mcp",
-                               "/pause", "/remember", "/resume", "/settings", "/skills", "/tabs"]
+        static let commands = ["/ai", "/antigravity", "/bookmark", "/claude", "/destroy",
+                               "/forget", "/help", "/mcp", "/pause", "/remember",
+                               "/resume", "/settings", "/skills", "/tabs"]
 
         var chrome: ChromeModel
         var lastFocusToken = 0
@@ -209,6 +210,21 @@ struct URLBarField: NSViewRepresentable {
                 } else {
                     chrome.actions.navigate(field.stringValue)
                 }
+                return true
+            }
+
+            // Tab accepts an inline command completion (adding a trailing space
+            // for commands that take a prompt like /antigravity or /claude).
+            if commandSelector == #selector(NSResponder.insertTab(_:)),
+               !chrome.findMode, !chrome.aiMode,
+               field.stringValue.hasPrefix("/"),
+               let editor = field.currentEditor() {
+                let value = field.stringValue
+                let takesPrompt = value == "/antigravity" || value == "/claude" || value == "/mcp"
+                let accepted = takesPrompt ? value + " " : value
+                field.stringValue = accepted
+                typedText = accepted
+                editor.selectedRange = NSRange(location: accepted.count, length: 0)
                 return true
             }
 

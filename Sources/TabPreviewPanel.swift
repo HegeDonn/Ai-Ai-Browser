@@ -236,6 +236,9 @@ struct DetachedCockpit: View {
                    || (chrome.aiAvailable && chrome.pageAIUsable) {
                 AIInvite(chrome: chrome)
             }
+            if chrome.agentChatTarget != nil, !chrome.aiMode, !chrome.urlBarEditing {
+                AgentChatPill(chrome: chrome)
+            }
         }
         .addressCapsule(horizontal: 12)
         .padding(6)

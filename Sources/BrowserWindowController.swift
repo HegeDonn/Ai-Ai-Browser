@@ -89,6 +89,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private var skillsHost: NSHostingView<AnyView>!
     private var helpHost: NSHostingView<AnyView>!
     private var paletteHost: NSHostingView<AnyView>!
+    private var agentChatHost: NSHostingView<AnyView>!
     private var mcpBannerHost: NSHostingView<AnyView>!
     private var knobHost: DraggableKnobView<AnyView>!
     private var tabsWindow: NSPanel?
@@ -256,6 +257,11 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             }
             if self.chrome.standingActive {
                 self.closeAIDisplay()
+                return nil
+            }
+            if self.chrome.agentChatVisible {
+                self.chrome.agentChatVisible = false
+                self.focusWebView()
                 return nil
             }
             if self.chrome.tabsPanelVisible {
@@ -592,6 +598,15 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         helpHost.isHidden = true
         content.addSubview(helpHost)
 
+        // Companion chat drawer (/antigravity, /claude) — sits above the dock
+        // so the address bar and its chat toggle pill stay clickable.
+        let chatDockZone: CGFloat = 92
+        agentChatHost = NSHostingView(rootView: AnyView(AgentChatHost(chrome: chrome)))
+        agentChatHost.frame = NSRect(x: 0, y: chatDockZone, width: bounds.width, height: bounds.height - chatDockZone)
+        agentChatHost.autoresizingMask = [.width, .height]
+        agentChatHost.isHidden = true
+        content.addSubview(agentChatHost)
+
         // Top-anchored MCP banner (site permission or human sign-in handoff).
         // Sized tightly to the banner area so the page underneath remains
         // completely interactive while the user signs in.
@@ -651,7 +666,19 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             mcpAllowAlways: { MCPServer.shared.userChoseAllowAlways() },
             mcpDeny: { MCPServer.shared.userChoseDeny() },
             mcpHumanContinue: { remember in MCPServer.shared.userChoseHumanContinue(remember: remember) },
-            mcpHumanCancel: { MCPServer.shared.userChoseHumanCancel() }
+            mcpHumanCancel: { MCPServer.shared.userChoseHumanCancel() },
+            toggleAgentChat: { [weak self] in self?.toggleAgentChat() },
+            hideAgentChat: { [weak self] in
+                self?.chrome.agentChatVisible = false
+                self?.focusWebView()
+            },
+            sendAgentChat: { [weak self] text in
+                guard let self else { return }
+                let target = self.chrome.agentChatTarget ?? .antigravity
+                MCPServer.shared.enqueueUserChatMessage(target: target, text: text)
+            },
+            clearAgentChat: { MCPServer.shared.clearChatHistory() },
+            openCompanionApp: { [weak self] in self?.openCompanionDesktopApp() }
         )
     }
 
@@ -722,6 +749,12 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
         chrome.$mcpPrompt
             .receive(on: DispatchQueue.main)
             .sink { [weak self] prompt in self?.mcpBannerHost.isHidden = (prompt == nil) }
+            .store(in: &cancellables)
+        Publishers.CombineLatest(chrome.$agentChatVisible, chrome.$agentChatTarget)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] visible, target in
+                self?.agentChatHost.isHidden = !(visible && target != nil)
+            }
             .store(in: &cancellables)
         AppSettings.shared.onChange = { [weak self] in
             self?.tabManager.applyPreferences()
@@ -804,7 +837,10 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
     private func isInChrome(_ view: NSView) -> Bool {
         var v: NSView? = view
         while let current = v {
-            if current === dockStrip || current === topStrip || current === mcpBannerHost { return true }
+            if current === dockStrip || current === topStrip
+                || current === mcpBannerHost || current === agentChatHost {
+                return true
+            }
             v = current.superview
         }
         return false
@@ -1002,6 +1038,12 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             focusWebView()
             return
         }
+        if let (chatTarget, prompt) = Self.parseCompanionCommand(input) {
+            // Release URL bar focus first so the chat card's input field can take focus cleanly.
+            window.makeFirstResponder(nil)
+            MCPServer.shared.summonChat(target: chatTarget, initialPrompt: prompt)
+            return
+        }
 
         guard let url = resolveURL(input) else { return }
 
@@ -1093,6 +1135,62 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             chrome.skillsVisible = false
             chrome.settingsScrollTarget = "mcp"
             chrome.settingsVisible = true
+        }
+    }
+
+    /// Parses `/antigravity`, `/ag`, or `/claude` followed optionally by a comma
+    /// or space and an initial prompt (e.g. `/claude, help me with this`).
+    private static func parseCompanionCommand(_ input: String) -> (AgentChatTarget, String?)? {
+        let lower = input.lowercased()
+        let prefixes: [(String, AgentChatTarget)] = [
+            ("/antigravity", .antigravity),
+            ("/ag", .antigravity),
+            ("/claude", .claude)
+        ]
+        for (prefix, target) in prefixes {
+            guard lower.hasPrefix(prefix) else { continue }
+            let rest = String(input.dropFirst(prefix.count))
+            if rest.isEmpty {
+                return (target, nil)
+            }
+            // Must be followed by whitespace, comma, or colon — not another word ("/agent…").
+            guard let first = rest.first, first == " " || first == "," || first == ":" else {
+                continue
+            }
+            var cleaned = rest
+            while let c = cleaned.first, c == " " || c == "," || c == ":" {
+                cleaned.removeFirst()
+            }
+            let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (target, trimmed.isEmpty ? nil : trimmed)
+        }
+        return nil
+    }
+
+    private func toggleAgentChat() {
+        if chrome.agentChatVisible {
+            chrome.agentChatVisible = false
+            focusWebView()
+        } else {
+            chrome.agentChatUnread = false
+            chrome.agentChatVisible = true
+        }
+    }
+
+    private func openCompanionDesktopApp() {
+        let target = chrome.agentChatTarget ?? .antigravity
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("Link to Ai-Ai Browser chat", forType: .string)
+
+        let appPath = target == .antigravity
+            ? "/Applications/Antigravity.app"
+            : "/Applications/Claude.app"
+        let url = URL(fileURLWithPath: appPath)
+        if FileManager.default.fileExists(atPath: appPath) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+            chrome.showToast("Copied 'Link to Ai-Ai Browser chat' — paste in \(target.displayName)")
+        } else {
+            chrome.showToast("Copied 'Link to Ai-Ai Browser chat' to clipboard")
         }
     }
 

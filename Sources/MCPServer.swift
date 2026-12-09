@@ -41,6 +41,38 @@ final class MCPServer {
     private var queuedSitePrompts: [(host: String, tab: BrowserTab?, callback: (PromptDecision) -> Void)] = []
     private var activeHumanWait: PendingHumanWait?
 
+    // Companion chat (/antigravity, /claude) state on main thread
+    private struct QueuedChatMessage {
+        let id: String
+        let target: AgentChatTarget
+        let text: String
+        let timestamp: String
+        let tab: [String: Any]
+
+        var dictionary: [String: Any] {
+            [
+                "message_id": id,
+                "assistant": target.rawValue,
+                "text": text,
+                "timestamp": timestamp,
+                "tab": tab
+            ]
+        }
+    }
+
+    private struct WaitingCompanion {
+        let id = UUID()
+        let clientFD: Int32
+        let assistant: AgentChatTarget
+        let deliver: ([String: Any]) -> Void
+        var timeoutWork: DispatchWorkItem?
+    }
+
+    private var pendingChatMessages: [QueuedChatMessage] = []
+    private var waitingCompanions: [WaitingCompanion] = []
+    private var lastCompanionActivityAt: Date = .distantPast
+    private var companionGraceWork: DispatchWorkItem?
+
     private init() {
         signal(SIGPIPE, SIG_IGN)
     }
@@ -166,7 +198,7 @@ final class MCPServer {
             let params = (json["params"] as? [String: Any]) ?? [:]
 
             group.enter()
-            dispatchRPC(id: id, method: method, params: params) { response in
+            dispatchRPC(clientFD: fd, id: id, method: method, params: params) { response in
                 writeLock.lock()
                 _ = MCPSocket.writeFrame(fd, jsonObject: response)
                 writeLock.unlock()
@@ -174,13 +206,18 @@ final class MCPServer {
             }
         }
 
+        // Client closed its end (or exited) — release any long-polling chat waiter on this fd.
+        DispatchQueue.main.async { [weak self] in
+            self?.clientDisconnected(fd: fd)
+        }
         group.wait()
         Darwin.close(fd)
     }
 
     // MARK: - JSON-RPC Routing
 
-    private func dispatchRPC(id: Any,
+    private func dispatchRPC(clientFD: Int32,
+                             id: Any,
                              method: String,
                              params: [String: Any],
                              reply: @escaping ([String: Any]) -> Void) {
@@ -204,7 +241,7 @@ final class MCPServer {
                     reply(Self.toolError(id: id, message: "Ai-Ai Browser is shutting down."))
                     return
                 }
-                self.handleToolCall(id: id, name: name, args: args, reply: reply)
+                self.handleToolCall(clientFD: clientFD, id: id, name: name, args: args, reply: reply)
             }
         default:
             reply([
@@ -309,7 +346,147 @@ final class MCPServer {
             blindfoldedTabIDs.remove(human.tabID)
             human.callback?(false, false)
         }
+        let waiters = waitingCompanions
+        waitingCompanions.removeAll()
+        for w in waiters {
+            w.timeoutWork?.cancel()
+            w.deliver(["has_message": false, "reason": "mcp_stopped"])
+        }
+        lastCompanionActivityAt = .distantPast
+        refreshCompanionLinkState()
         controller?.chrome.mcpPrompt = nil
+    }
+
+    // MARK: - Companion Chat (/antigravity, /claude)
+
+    func summonChat(target: AgentChatTarget, initialPrompt: String?) {
+        guard let controller else { return }
+        // Make sure MCP isn't Off when the user explicitly summons /antigravity or /claude.
+        if AppSettings.shared.mcpAccessMode == .off {
+            AppSettings.shared.mcpAccessMode = .askRemembered
+            startIfNeeded()
+        }
+        controller.chrome.agentChatTarget = target
+        controller.chrome.agentChatUnread = false
+        controller.chrome.agentChatVisible = true
+        refreshCompanionLinkState()
+
+        if let raw = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            enqueueUserChatMessage(target: target, text: raw)
+        }
+    }
+
+    func enqueueUserChatMessage(target: AgentChatTarget, text: String) {
+        guard let controller else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        if AppSettings.shared.mcpAccessMode == .off {
+            AppSettings.shared.mcpAccessMode = .askRemembered
+            startIfNeeded()
+        }
+
+        controller.chrome.agentChatTarget = target
+        controller.chrome.agentChatUnread = false
+        controller.chrome.agentChatVisible = true
+        controller.chrome.agentChatWaiting = true
+        controller.chrome.agentChatStatus = "\(target.displayName) is thinking…"
+
+        let curIdx = controller.tabManager.currentIndex
+        let curTab = controller.tabManager.currentTab
+        curTab?.rotPaused = true
+        curTab?.markActive()
+
+        let tabDict: [String: Any]
+        let contextLabel: String?
+        if let curTab {
+            tabDict = tabSummary(curTab, index: curIdx, currentIndex: curIdx)
+            let d = domainOnly(curTab.urlString)
+            contextLabel = d.isEmpty ? nil : d
+        } else {
+            tabDict = [:]
+            contextLabel = nil
+        }
+
+        controller.chrome.agentChatMessages.append(
+            AgentChatMessage(isUser: true, text: trimmed, tabContext: contextLabel)
+        )
+
+        let iso = ISO8601DateFormatter().string(from: Date())
+        let queued = QueuedChatMessage(
+            id: UUID().uuidString,
+            target: target,
+            text: trimmed,
+            timestamp: iso,
+            tab: tabDict
+        )
+
+        // Deliver immediately if a companion listener is waiting (preferring matching target).
+        if let matchIdx = waitingCompanions.firstIndex(where: { $0.assistant == target })
+            ?? waitingCompanions.indices.first {
+            let waiter = waitingCompanions.remove(at: matchIdx)
+            waiter.timeoutWork?.cancel()
+            noteCompanionActivity()
+            waiter.deliver([
+                "has_message": true,
+                "message": queued.dictionary,
+                "recent_history": recentChatTranscript(limit: 12)
+            ])
+        } else {
+            pendingChatMessages.append(queued)
+            refreshCompanionLinkState()
+        }
+    }
+
+    func clearChatHistory() {
+        pendingChatMessages.removeAll()
+        controller?.chrome.agentChatMessages.removeAll()
+        controller?.chrome.agentChatWaiting = false
+        controller?.chrome.agentChatStatus = nil
+        controller?.chrome.agentChatUnread = false
+    }
+
+    private func clientDisconnected(fd: Int32) {
+        let disconnected = waitingCompanions.filter { $0.clientFD == fd }
+        guard !disconnected.isEmpty else { return }
+        waitingCompanions.removeAll { $0.clientFD == fd }
+        for w in disconnected {
+            w.timeoutWork?.cancel()
+            w.deliver(["has_message": false, "reason": "disconnected"])
+        }
+        refreshCompanionLinkState()
+    }
+
+    private func noteCompanionActivity() {
+        lastCompanionActivityAt = Date()
+        refreshCompanionLinkState()
+        companionGraceWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.refreshCompanionLinkState()
+        }
+        companionGraceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 95, execute: work)
+    }
+
+    private func refreshCompanionLinkState() {
+        guard let chrome = controller?.chrome else { return }
+        let recentlyActive = Date().timeIntervalSince(lastCompanionActivityAt) < 90
+        chrome.agentCompanionLinked = !waitingCompanions.isEmpty || recentlyActive
+        if chrome.agentChatTarget == nil, let first = waitingCompanions.first {
+            chrome.agentChatTarget = first.assistant
+        }
+    }
+
+    private func recentChatTranscript(limit: Int) -> [[String: Any]] {
+        guard let msgs = controller?.chrome.agentChatMessages else { return [] }
+        return msgs.suffix(limit).map { msg in
+            var item: [String: Any] = [
+                "role": msg.isUser ? "user" : "assistant",
+                "text": msg.text
+            ]
+            if let ctx = msg.tabContext { item["tab"] = ctx }
+            return item
+        }
     }
 
     private func resolveSitePrompt(_ decision: PromptDecision) {
@@ -510,7 +687,8 @@ final class MCPServer {
 
     // MARK: - Tool Implementations (Main Thread)
 
-    private func handleToolCall(id: Any,
+    private func handleToolCall(clientFD: Int32,
+                                id: Any,
                                 name: String,
                                 args: [String: Any],
                                 reply: @escaping ([String: Any]) -> Void) {
@@ -964,6 +1142,124 @@ final class MCPServer {
 
         case "wait_for_human":
             handleWaitForHuman(id: id, args: args, controller: controller, reply: reply)
+
+        case "get_browser_chat":
+            let assistantRaw = (args["assistant"] as? String)?.lowercased()
+            if let raw = assistantRaw, let target = AgentChatTarget(rawValue: raw) {
+                if controller.chrome.agentChatTarget == nil {
+                    controller.chrome.agentChatTarget = target
+                }
+            }
+            noteCompanionActivity()
+            let drained = pendingChatMessages.map(\.dictionary)
+            pendingChatMessages.removeAll()
+            let curIdx = controller.tabManager.currentIndex
+            let activeTab = controller.tabManager.currentTab.map { tabSummary($0, index: curIdx, currentIndex: curIdx) }
+            reply(Self.toolJSON(id: id, [
+                "queued_messages": drained,
+                "count": drained.count,
+                "recent_history": recentChatTranscript(limit: 14),
+                "active_tab": activeTab ?? [String: Any]()
+            ]))
+
+        case "wait_for_browser_chat":
+            let assistantRaw = (args["assistant"] as? String)?.lowercased() ?? "antigravity"
+            let assistant = AgentChatTarget(rawValue: assistantRaw) ?? .antigravity
+            let timeoutSec = min(max((args["timeout_seconds"] as? Int) ?? 55, 5), 86_400)
+
+            if controller.chrome.agentChatTarget == nil {
+                controller.chrome.agentChatTarget = assistant
+            }
+            noteCompanionActivity()
+
+            if !pendingChatMessages.isEmpty {
+                let first = pendingChatMessages.removeFirst()
+                let rest = pendingChatMessages.map(\.dictionary)
+                pendingChatMessages.removeAll()
+                var payload: [String: Any] = [
+                    "has_message": true,
+                    "message": first.dictionary,
+                    "recent_history": recentChatTranscript(limit: 14)
+                ]
+                if !rest.isEmpty { payload["additional_queued_messages"] = rest }
+                reply(Self.toolJSON(id: id, payload))
+                return
+            }
+
+            let waiterID = UUID()
+            let timeoutWork = DispatchWorkItem { [weak self] in
+                guard let self,
+                      let idx = self.waitingCompanions.firstIndex(where: { $0.id == waiterID }) else { return }
+                let expired = self.waitingCompanions.remove(at: idx)
+                self.refreshCompanionLinkState()
+                expired.deliver(["has_message": false, "reason": "timeout"])
+            }
+
+            var waiter = WaitingCompanion(
+                clientFD: clientFD,
+                assistant: assistant,
+                deliver: { payload in
+                    reply(Self.toolJSON(id: id, payload))
+                },
+                timeoutWork: timeoutWork
+            )
+            // Preserve the exact waiterID for timeout lookup.
+            _ = waiter.id
+            let actualID = waiter.id
+            let exactTimeout = DispatchWorkItem { [weak self] in
+                guard let self,
+                      let idx = self.waitingCompanions.firstIndex(where: { $0.id == actualID }) else { return }
+                let expired = self.waitingCompanions.remove(at: idx)
+                self.refreshCompanionLinkState()
+                expired.deliver(["has_message": false, "reason": "timeout"])
+            }
+            timeoutWork.cancel()
+            waiter.timeoutWork = exactTimeout
+            waitingCompanions.append(waiter)
+            refreshCompanionLinkState()
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(timeoutSec), execute: exactTimeout)
+
+        case "reply_to_browser_chat":
+            guard let text = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else {
+                reply(Self.toolError(id: id, message: "Missing 'message' parameter."))
+                return
+            }
+            if let raw = (args["assistant"] as? String)?.lowercased(),
+               let target = AgentChatTarget(rawValue: raw) {
+                controller.chrome.agentChatTarget = target
+            } else if controller.chrome.agentChatTarget == nil {
+                controller.chrome.agentChatTarget = .antigravity
+            }
+            noteCompanionActivity()
+            controller.chrome.agentChatMessages.append(
+                AgentChatMessage(isUser: false, text: text, tabContext: nil)
+            )
+            controller.chrome.agentChatWaiting = pendingChatMessages.isEmpty ? false : true
+            controller.chrome.agentChatStatus = nil
+
+            let forceOpen = (args["open_chat"] as? Bool) ?? false
+            if forceOpen {
+                controller.chrome.agentChatVisible = true
+                controller.chrome.agentChatUnread = false
+            } else if !controller.chrome.agentChatVisible {
+                controller.chrome.agentChatUnread = true
+                // Make sure the dock pill is visible if chrome was tucked away so the user sees the reply badge.
+                if !controller.chrome.chromeVisible && !controller.chrome.chromeDetached {
+                    controller.setChrome(visible: true)
+                }
+            }
+            reply(Self.toolJSON(id: id, [
+                "delivered": true,
+                "chat_visible": controller.chrome.agentChatVisible
+            ]))
+
+        case "set_browser_chat_status":
+            let status = (args["status"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            noteCompanionActivity()
+            controller.chrome.agentChatWaiting = !status.isEmpty
+            controller.chrome.agentChatStatus = status.isEmpty ? nil : status
+            reply(Self.toolJSON(id: id, ["ok": true]))
 
         default:
             reply(Self.toolError(id: id, message: "Unknown tool: \(name)"))

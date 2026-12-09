@@ -25,6 +25,7 @@ Type a URL, a search, or a command:
 | `/bookmarks` `/settings` `/help` | What they say |
 | `/pause` `/resume` | Freeze or resume this tab's rot clock |
 | `/mcp` | Configure MCP access (`ask`, `allow-all`, `public`, `off`) |
+| `/antigravity` `/claude` | Summon a persistent companion chat linked to your desktop AI |
 
 On an ultrawide window the browser splits into two panes on its own. Links clicked in one pane open in the other.
 
@@ -70,6 +71,7 @@ The app bundles a native `stdio` MCP bridge (`aiai-mcp`) that talks to Ai-Ai Bro
 
 - **Remembered-site gating:** By default (`Ask per site`), public tabs work silently while signed-in `/remember` sites raise an in-browser Liquid Glass banner (`Allow session` · `Always on <site>` · `Deny`). Switch globally in `/settings` or via `/mcp allow-all`, `/mcp public`, `/mcp off`.
 - **Private sign-in handoff (`wait_for_human`):** When an agent hits an SSO/password/2FA wall, it hands the tab to you and blindfolds itself (blocking screenshots and DOM reads while you enter credentials) until you click **Continue**.
+- **Two-way companion chat (`/antigravity`, `/claude`):** Type `/antigravity check what's going on in this page` or `/claude, help me with this…` to open a persistent chat drawer backed by your desktop AI (with all its skills and other MCP servers). Tuck or summon the chat anytime via the **Antigravity chat** / **Claude chat** pill in the address bar.
 
 ## License
 

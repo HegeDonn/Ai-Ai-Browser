@@ -81,6 +81,11 @@ if ! codesign --force --sign - "$APP" 2>/dev/null; then
     codesign --force --sign - "$APP"
 fi
 
+# Register with LaunchServices and bump mtime so Finder shows icon.icns
+# immediately even inside ~/Library/Caches.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2>/dev/null || true
+touch "$APP"
+
 echo ""
 echo "==> Done: $PWD/$APP"
 echo "    Run it:      open \"$APP\""

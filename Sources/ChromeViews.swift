@@ -165,6 +165,11 @@ struct DockView: View {
                 if chrome.destroyAvailable, !chrome.urlBarEditing {
                     DestroyPill { chrome.actions.destroy() }
                 }
+                // Persistent Antigravity / Claude companion chat pill — tap to
+                // summon or hide the conversation without losing context.
+                if chrome.agentChatTarget != nil, !chrome.aiMode, !chrome.urlBarEditing, chrome.pathSuggestions.isEmpty {
+                    AgentChatPill(chrome: chrome)
+                }
             }
             .addressCapsule()
             .layoutPriority(1)
@@ -342,6 +347,38 @@ struct DestroyPill: View {
                 label: "let me destroy",
                 help: "Clear the elements you destroyed here before",
                 action: action)
+    }
+}
+
+/// Address-bar pill ("Antigravity chat" / "Claude chat") that hides or summons
+/// the persistent companion chat window, glowing when a fresh reply arrives.
+struct AgentChatPill: View {
+    @ObservedObject var chrome: ChromeModel
+
+    var body: some View {
+        if let target = chrome.agentChatTarget {
+            let unread = chrome.agentChatUnread && !chrome.agentChatVisible
+            let waiting = chrome.agentChatWaiting && !unread
+            let open = chrome.agentChatVisible
+            let fill: Color = unread ? Palette.accent
+                            : waiting ? Palette.paused.opacity(0.72)
+                            : open ? Palette.pairBlue.opacity(0.42)
+                            : Palette.pairBlue.opacity(0.24)
+            let textColor: Color = (unread || waiting) ? .black.opacity(0.86) : .white.opacity(0.92)
+            let label = unread ? target.unreadPillLabel
+                      : waiting ? "\(target.displayName)…"
+                      : target.pillLabel
+            BarPill(
+                fill: fill,
+                textColor: textColor,
+                icon: Image(systemName: "bubble.left.and.bubble.right.fill"),
+                iconSize: 12,
+                label: label,
+                help: open ? "Hide \(target.pillLabel)" : "Show \(target.pillLabel)"
+            ) {
+                chrome.actions.toggleAgentChat()
+            }
+        }
     }
 }
 
@@ -1779,6 +1816,231 @@ struct MCPBannerView: View {
     }
 }
 
+// MARK: - Companion chat window (/antigravity, /claude)
+
+struct AgentChatHost: View {
+    @ObservedObject var chrome: ChromeModel
+
+    var body: some View {
+        ZStack {
+            if chrome.agentChatVisible, chrome.agentChatTarget != nil {
+                // Click outside the card to tuck it back into the address-bar pill.
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .onTapGesture { chrome.actions.hideAgentChat() }
+                VStack {
+                    Spacer()
+                    AgentChatPanelView(chrome: chrome)
+                        .padding(.bottom, 10)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct AgentChatPanelView: View {
+    @ObservedObject var chrome: ChromeModel
+    @State private var draft = ""
+    @FocusState private var inputFocused: Bool
+
+    private var target: AgentChatTarget {
+        chrome.agentChatTarget ?? .antigravity
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            headerRow
+            Divider().overlay(Color.white.opacity(0.10))
+            messagesArea
+            inputRow
+        }
+        .padding(16)
+        .frame(width: 540, height: 420)
+        .aiaiGlass(RoundedRectangle(cornerRadius: 20), tint: 0.65)
+        .overlay(
+            RoundedRectangle(cornerRadius: 20)
+                .stroke(Palette.pairBlue.opacity(0.32), lineWidth: 1)
+        )
+        .onAppear { inputFocused = true }
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 8) {
+            if let mascot = mascotNSImage {
+                Image(nsImage: mascot).resizable().scaledToFit()
+                    .frame(width: 22, height: 22)
+            }
+            Text("\(target.displayName) chat")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(.white)
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(chrome.agentCompanionLinked
+                          ? Color(red: 0.35, green: 0.90, blue: 0.52)
+                          : Palette.paused)
+                    .frame(width: 6.5, height: 6.5)
+                Text(chrome.agentCompanionLinked ? "linked" : "waiting for link")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.75))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.white.opacity(0.10)))
+
+            if !chrome.agentCompanionLinked {
+                Button("open \(target.displayName)") {
+                    chrome.actions.openCompanionApp()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(Palette.tint)
+            }
+
+            Spacer(minLength: 0)
+
+            if !chrome.agentChatMessages.isEmpty {
+                Button("clear") { chrome.actions.clearAgentChat() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundColor(.white.opacity(0.45))
+            }
+            Button("hide · esc") { chrome.actions.hideAgentChat() }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundColor(.white.opacity(0.4))
+        }
+    }
+
+    private var messagesArea: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if chrome.agentChatMessages.isEmpty {
+                        Text("Ask \(target.displayName) anything about this page, your local documents, or ask it to browse for you. Hide anytime with the '\(target.pillLabel)' pill or Esc.")
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.48))
+                            .padding(.top, 4)
+                    }
+
+                    ForEach(chrome.agentChatMessages) { msg in
+                        messageBubble(msg)
+                    }
+
+                    if !chrome.agentCompanionLinked && chrome.agentChatWaiting {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "link.badge.plus")
+                                .font(.system(size: 12))
+                                .foregroundColor(Palette.paused)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Your message is queued for \(target.displayName).")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.9))
+                                Text("In \(target.displayName) Desktop, say \"Link to Ai-Ai Browser chat\" once — it will immediately read this message and stay connected for follow-ups.")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.white.opacity(0.62))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.07)))
+                    } else if chrome.agentChatWaiting {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(chrome.agentChatStatus ?? "\(target.displayName) is working…")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(.white.opacity(0.6))
+                        }
+                        .padding(.vertical, 2)
+                    }
+
+                    Color.clear.frame(height: 1).id("chatBottom")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onAppear {
+                proxy.scrollTo("chatBottom", anchor: .bottom)
+            }
+            .onChange(of: chrome.agentChatMessages.count) { _, _ in
+                withAnimation { proxy.scrollTo("chatBottom", anchor: .bottom) }
+            }
+            .onChange(of: chrome.agentChatStatus) { _, _ in
+                withAnimation { proxy.scrollTo("chatBottom", anchor: .bottom) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func messageBubble(_ message: AgentChatMessage) -> some View {
+        HStack {
+            if message.isUser { Spacer(minLength: 48) }
+            VStack(alignment: message.isUser ? .trailing : .leading, spacing: 3) {
+                Group {
+                    if message.isUser {
+                        Text(message.text)
+                    } else {
+                        MarkdownText(raw: message.text)
+                            .textSelection(.enabled)
+                    }
+                }
+                .font(.system(size: 12.5))
+                .foregroundColor(message.isUser ? .black.opacity(0.86) : .white.opacity(0.93))
+                .lineSpacing(2)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 13)
+                        .fill(message.isUser ? Palette.accent : Color.white.opacity(0.09))
+                )
+                if let ctx = message.tabContext, !ctx.isEmpty {
+                    Text(ctx)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.35))
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: 420, alignment: message.isUser ? .trailing : .leading)
+            if !message.isUser { Spacer(minLength: 48) }
+        }
+    }
+
+    private var inputRow: some View {
+        HStack(spacing: 8) {
+            TextField("", text: $draft,
+                      prompt: Text("Message \(target.displayName)…")
+                        .foregroundColor(.white.opacity(0.4)))
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .foregroundColor(.white)
+                .focused($inputFocused)
+                .onSubmit { send() }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(Color(white: 0.16)))
+
+            Button { send() } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.black.opacity(0.85))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Palette.accent))
+            }
+            .buttonStyle(.plain)
+            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func send() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        draft = ""
+        chrome.actions.sendAgentChat(trimmed)
+    }
+}
+
 // MARK: - AI answer panel (floats above the dock in /ai mode)
 
 struct AIPanel: View {
@@ -1945,7 +2207,7 @@ struct HelpView: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, 2.5)
             }
             Spacer(minLength: 0)
         }
@@ -2055,6 +2317,7 @@ struct HelpView: View {
         ("⌘ R", "Reload page"),
         ("⌘ F", "Find in page"),
         ("/ai", "Ask AI about this page"),
+        ("/antigravity", "Chat with Antigravity (or /claude)"),
         ("/remember", "Let this site keep you signed in"),
         ("/forget", "Wipe this site again"),
         ("/bookmark", "Your bookmarks"),

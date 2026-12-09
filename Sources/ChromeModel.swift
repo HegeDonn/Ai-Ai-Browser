@@ -77,6 +77,17 @@ final class ChromeModel: ObservableObject {
     /// Active MCP approval or human-login handoff banner floating at the top.
     @Published var mcpPrompt: MCPPrompt?
 
+    // Persistent companion chat (/antigravity, /claude) — the brain runs in the
+    // desktop client (with all its MCP tools and skills) while Ai-Ai serves as
+    // a hideable remote window anchored to an address-bar pill.
+    @Published var agentChatTarget: AgentChatTarget?
+    @Published var agentChatVisible = false
+    @Published var agentChatMessages: [AgentChatMessage] = []
+    @Published var agentChatWaiting = false
+    @Published var agentChatStatus: String?
+    @Published var agentChatUnread = false
+    @Published var agentCompanionLinked = false
+
     /// Actions wired up by BrowserWindowController so SwiftUI views can
     /// drive the browser without holding a reference to the controller.
     struct Actions {
@@ -110,6 +121,11 @@ final class ChromeModel: ObservableObject {
         var mcpDeny: () -> Void = {}
         var mcpHumanContinue: (Bool) -> Void = { _ in }
         var mcpHumanCancel: () -> Void = {}
+        var toggleAgentChat: () -> Void = {}
+        var hideAgentChat: () -> Void = {}
+        var sendAgentChat: (String) -> Void = { _ in }
+        var clearAgentChat: () -> Void = {}
+        var openCompanionApp: () -> Void = {}
     }
     var actions = Actions()
 
@@ -156,6 +172,35 @@ struct MCPPrompt: Identifiable, Equatable {
     }
     let id = UUID()
     var kind: Kind
+}
+
+/// Which desktop AI assistant owns the persistent companion chat.
+enum AgentChatTarget: String, Codable, Equatable {
+    case antigravity
+    case claude
+
+    var displayName: String {
+        switch self {
+        case .antigravity: return "Antigravity"
+        case .claude: return "Claude"
+        }
+    }
+
+    var pillLabel: String {
+        "\(displayName) chat"
+    }
+
+    var unreadPillLabel: String {
+        "\(displayName) reply"
+    }
+}
+
+/// One message in the `/antigravity` or `/claude` companion chat drawer.
+struct AgentChatMessage: Identifiable, Equatable {
+    let id = UUID()
+    let isUser: Bool
+    var text: String
+    var tabContext: String?
 }
 
 /// The blank-page URL a start page reports — one spelling for every check.

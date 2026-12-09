@@ -344,6 +344,41 @@ enum MCPCatalog {
                 "timeout_seconds": prop("integer", "Max seconds to wait for the user (default: 300, max: 900).")
             ],
             required: ["message"]
+        ),
+        tool(
+            name: "get_browser_chat",
+            description: "Fetch any queued user messages from Ai-Ai Browser's /antigravity or /claude chat window along with recent chat history and the active tab.",
+            properties: [
+                "assistant": prop("string", "Assistant identifier ('antigravity' or 'claude', optional).")
+            ],
+            required: []
+        ),
+        tool(
+            name: "wait_for_browser_chat",
+            description: "Wait for the user to send a message in Ai-Ai Browser's /antigravity or /claude chat window (returns immediately if a message is already queued).",
+            properties: [
+                "assistant": prop("string", "Assistant identifier ('antigravity' or 'claude', default: 'antigravity')."),
+                "timeout_seconds": prop("integer", "Seconds to wait before returning idle (default: 55, max: 3600).")
+            ],
+            required: []
+        ),
+        tool(
+            name: "reply_to_browser_chat",
+            description: "Send a Markdown reply into Ai-Ai Browser's floating /antigravity or /claude chat window. If the user hid the chat window, the address-bar pill lights up with the unread reply.",
+            properties: [
+                "message": prop("string", "Markdown reply text to show in Ai-Ai Browser's chat window."),
+                "assistant": prop("string", "Assistant identifier ('antigravity' or 'claude', optional)."),
+                "open_chat": prop("boolean", "Force the chat drawer open even if tucked into the pill (default: false).")
+            ],
+            required: ["message"]
+        ),
+        tool(
+            name: "set_browser_chat_status",
+            description: "Update the live progress label inside Ai-Ai Browser's chat window while working (e.g. 'Reading page…', 'Searching RagMe…').",
+            properties: [
+                "status": prop("string", "Short progress text displayed while working.")
+            ],
+            required: ["status"]
         )
     ]
 
