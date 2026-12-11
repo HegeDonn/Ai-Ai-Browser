@@ -9,8 +9,16 @@ import Darwin
 /// read by the browser from the kernel, never from anything the client says.
 struct MCPAgentIdentity: Equatable {
     let proxyPID: pid_t
+    /// Kernel start time of the proxy: PID + start time can never be reused.
+    let started: Double
+    /// Display only. Looked up from the parent process, so it must never
+    /// decide which session an agent gets (a flaky lookup would wipe its state).
     let name: String
     let path: String
+
+    static func == (a: MCPAgentIdentity, b: MCPAgentIdentity) -> Bool {
+        a.proxyPID == b.proxyPID && a.started == b.started
+    }
 }
 
 /// Per-agent permission state. Lives only while the agent keeps working:
@@ -45,7 +53,8 @@ enum MCPPeer {
         var len = socklen_t(MemoryLayout<pid_t>.size)
         guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0, pid > 0,
               let proxyPath = executablePath(pid),
-              (proxyPath as NSString).lastPathComponent == "aiai-mcp" else { return nil }
+              (proxyPath as NSString).lastPathComponent == "aiai-mcp",
+              let started = startTime(pid) else { return nil }
 
         // Walk up past shells to the app that started the proxy.
         var name = "Unknown app"
@@ -67,7 +76,7 @@ enum MCPPeer {
             }
             break
         }
-        return MCPAgentIdentity(proxyPID: pid, name: name, path: path)
+        return MCPAgentIdentity(proxyPID: pid, started: started, name: name, path: path)
     }
 
     private static let shells: Set<String> = ["zsh", "bash", "sh", "fish", "dash", "tcsh", "env", "sudo"]
@@ -79,11 +88,22 @@ enum MCPPeer {
         return n > 0 ? String(cString: buf) : nil
     }
 
-    static func parentPID(_ pid: pid_t) -> pid_t? {
+    private static func kinfo(_ pid: pid_t) -> kinfo_proc? {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info
+    }
+
+    static func startTime(_ pid: pid_t) -> Double? {
+        guard let info = kinfo(pid) else { return nil }
+        let t = info.kp_proc.p_starttime
+        return Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000
+    }
+
+    static func parentPID(_ pid: pid_t) -> pid_t? {
+        guard let info = kinfo(pid) else { return nil }
         let ppid = info.kp_eproc.e_ppid
         return ppid > 0 ? ppid : nil
     }

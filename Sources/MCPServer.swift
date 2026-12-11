@@ -27,12 +27,14 @@ final class MCPServer {
 
     private struct PendingSitePrompt {
         let key: String
+        let agentPID: pid_t
         var callbacks: [(PromptDecision) -> Void]
         var timeoutWork: DispatchWorkItem?
     }
 
     private struct QueuedPrompt {
         let key: String
+        let agentPID: pid_t
         let kind: MCPPrompt.Kind
         let tab: BrowserTab?
         /// Re-checked when the prompt reaches the front: an earlier answer may cover it.
@@ -578,6 +580,7 @@ final class MCPServer {
     /// Show a decision banner, or join / queue behind the one already showing.
     /// `callback` applies its own grant, so several waiters can share one answer.
     private func ask(key: String,
+                     agentPID: pid_t,
                      kind: MCPPrompt.Kind,
                      tab: BrowserTab?,
                      satisfied: @escaping () -> Bool,
@@ -591,22 +594,32 @@ final class MCPServer {
             return
         }
         if activeSitePrompt != nil || activeHumanWait != nil {
-            queuedSitePrompts.append(QueuedPrompt(key: key, kind: kind, tab: tab,
+            queuedSitePrompts.append(QueuedPrompt(key: key, agentPID: agentPID, kind: kind, tab: tab,
                                                   satisfied: satisfied, callback: callback))
             return
         }
-        presentSitePrompt(key: key, kind: kind, tab: tab, callback: callback)
+        presentSitePrompt(key: key, agentPID: agentPID, kind: kind, tab: tab, callback: callback)
+    }
+
+    /// An agent that has exited can no longer use an answer: drop its questions.
+    private static func agentAlive(_ pid: pid_t) -> Bool {
+        kill(pid, 0) == 0 || errno == EPERM
     }
 
     private func showNextSitePromptIfNeeded() {
         guard activeSitePrompt == nil, activeHumanWait == nil, !queuedSitePrompts.isEmpty else { return }
         let next = queuedSitePrompts.removeFirst()
+        if !Self.agentAlive(next.agentPID) {
+            next.callback(.deny)
+            showNextSitePromptIfNeeded()
+            return
+        }
         if next.satisfied() {
             next.callback(.allowSession)
             showNextSitePromptIfNeeded()
             return
         }
-        presentSitePrompt(key: next.key, kind: next.kind, tab: next.tab, callback: next.callback)
+        presentSitePrompt(key: next.key, agentPID: next.agentPID, kind: next.kind, tab: next.tab, callback: next.callback)
         // Fold queued copies of the same question into this banner.
         let same = queuedSitePrompts.filter { $0.key == next.key }
         queuedSitePrompts.removeAll { $0.key == next.key }
@@ -614,6 +627,7 @@ final class MCPServer {
     }
 
     private func presentSitePrompt(key: String,
+                                   agentPID: pid_t,
                                    kind: MCPPrompt.Kind,
                                    tab: BrowserTab?,
                                    callback: @escaping (PromptDecision) -> Void) {
@@ -630,9 +644,23 @@ final class MCPServer {
         let timeout = DispatchWorkItem { [weak self] in
             self?.resolveSitePrompt(.deny)
         }
-        activeSitePrompt = PendingSitePrompt(key: key, callbacks: [callback], timeoutWork: timeout)
+        activeSitePrompt = PendingSitePrompt(key: key, agentPID: agentPID, callbacks: [callback], timeoutWork: timeout)
         controller.chrome.mcpPrompt = MCPPrompt(kind: kind)
         DispatchQueue.main.asyncAfter(deadline: .now() + 90, execute: timeout)
+        watchPromptAgent(key: key, agentPID: agentPID)
+    }
+
+    /// Close the banner early if the agent that asked quits while it is showing.
+    private func watchPromptAgent(key: String, agentPID: pid_t) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, let active = self.activeSitePrompt,
+                  active.key == key, active.agentPID == agentPID else { return }
+            if Self.agentAlive(agentPID) {
+                self.watchPromptAgent(key: key, agentPID: agentPID)
+            } else {
+                self.resolveSitePrompt(.deny)
+            }
+        }
     }
 
     // MARK: - Agent Sessions
@@ -675,6 +703,7 @@ final class MCPServer {
             return
         }
         ask(key: "leave:\(session.identity.proxyPID):\(targetSite)",
+            agentPID: session.identity.proxyPID,
             kind: .leavePrivate(from: leaking(), to: targetSite, agent: session.identity.name),
             tab: tab,
             satisfied: { leaking().isEmpty }) { decision in
@@ -747,6 +776,7 @@ final class MCPServer {
             case .askRemembered:
                 let from = session.lastSite.flatMap { sameSite($0, canonical) ? nil : $0 }
                 self.ask(key: "site:\(session.identity.proxyPID):\(canonical)",
+                         agentPID: session.identity.proxyPID,
                          kind: .sitePermission(host: canonical, agent: session.identity.name, from: from),
                          tab: tab,
                          satisfied: { [weak self] in self?.siteAllowed(canonical, for: session) ?? false }) { decision in
