@@ -170,6 +170,11 @@ struct DockView: View {
                 if chrome.agentChatTarget != nil, !chrome.aiMode, !chrome.urlBarEditing, chrome.pathSuggestions.isEmpty {
                     AgentChatPill(chrome: chrome)
                 }
+                // Always visible while an agent acts, so control is never silent.
+                // Tap = kill switch (pause all agents), tap again to resume.
+                if chrome.drivingAgent != nil || chrome.agentsPaused {
+                    AgentDrivingPill(chrome: chrome)
+                }
             }
             .addressCapsule()
             .layoutPriority(1)
@@ -378,6 +383,30 @@ struct AgentChatPill: View {
             ) {
                 chrome.actions.toggleAgentChat()
             }
+        }
+    }
+}
+
+/// "Claude Code is driving" while an MCP agent acts; tap to pause every agent.
+struct AgentDrivingPill: View {
+    @ObservedObject var chrome: ChromeModel
+    @State private var pulse = false
+
+    var body: some View {
+        let paused = chrome.agentsPaused
+        let name = chrome.drivingAgent ?? "Agent"
+        BarPill(
+            fill: paused ? Palette.close.opacity(0.85) : Palette.paused.opacity(pulse ? 0.95 : 0.6),
+            textColor: .black.opacity(0.86),
+            icon: Image(systemName: paused ? "pause.circle.fill" : "cursorarrow.motionlines"),
+            iconSize: 13,
+            label: paused ? "Agents paused · resume" : "\(name) is driving · pause",
+            help: paused ? "Let agents use the browser again" : "Stop all agents from touching your tabs"
+        ) {
+            chrome.actions.toggleAgentPause()
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
         }
     }
 }
@@ -1362,6 +1391,9 @@ struct SettingsPanelView: View {
                 .background(Capsule().fill(Color.white.opacity(0.10)))
             }
             footnote("Connects Claude Desktop, Antigravity, or other local MCP clients over a user-only Unix socket. During sign-in handoffs, the agent is blindfolded until you click Continue.")
+            fastActionsRow("Claude browser actions", target: .claude)
+            fastActionsRow("Antigravity browser actions", target: .antigravity)
+            footnote("Fast asks the assistant to click and read pages with a light, fast model (a subagent) while the chat keeps its main model. It is a request: Claude Code follows it; other apps may not.")
         }
     }
 
@@ -1588,6 +1620,23 @@ struct SettingsPanelView: View {
             Text(value)
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundColor(.white.opacity(0.5))
+        }
+    }
+
+    private func fastActionsRow(_ title: String, target: AgentChatTarget) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundColor(.white)
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                cycleButton("‹") { settings.toggleFastActions(for: target) }
+                Text(settings.fastActions(for: target) ? "fast model" : "same model")
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(purple)
+                    .frame(minWidth: 110)
+                cycleButton("›") { settings.toggleFastActions(for: target) }
+            }
         }
     }
 
@@ -1948,6 +1997,8 @@ struct AgentChatPanelView: View {
             }
 
             Spacer(minLength: 0)
+
+            FastActionsChip(target: target)
 
             if !chrome.agentChatMessages.isEmpty {
                 Button("clear") { chrome.actions.clearAgentChat() }
@@ -2397,5 +2448,33 @@ private extension View {
                 RoundedRectangle(cornerRadius: 18)
                     .stroke(Palette.accent.opacity(0.55), lineWidth: 1)
             )
+    }
+}
+
+/// Chat-header toggle: ask the assistant to run browser actions on a fast model.
+struct FastActionsChip: View {
+    let target: AgentChatTarget
+    @ObservedObject private var settings = AppSettings.shared
+
+    var body: some View {
+        let fast = settings.fastActions(for: target)
+        Button {
+            settings.toggleFastActions(for: target)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: fast ? "bolt.fill" : "bolt.slash")
+                    .font(.system(size: 10, weight: .bold))
+                Text(fast ? "fast actions" : "same model")
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundColor(fast ? .black.opacity(0.85) : .white.opacity(0.75))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(fast ? Palette.paused.opacity(0.85) : Color.white.opacity(0.10)))
+        }
+        .buttonStyle(.plain)
+        .help(fast
+              ? "Browser clicks and reading run on a light, fast model; the chat keeps its main model. Tap to use the same model for both."
+              : "The chat model also does the browser actions. Tap to ask for a fast model for actions.")
     }
 }

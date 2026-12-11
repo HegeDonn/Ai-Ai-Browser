@@ -668,6 +668,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             mcpHumanContinue: { remember in MCPServer.shared.userChoseHumanContinue(remember: remember) },
             mcpHumanCancel: { MCPServer.shared.userChoseHumanCancel() },
             toggleAgentChat: { [weak self] in self?.toggleAgentChat() },
+            toggleAgentPause: { MCPServer.shared.toggleAgentPause() },
             hideAgentChat: { [weak self] in
                 self?.chrome.agentChatVisible = false
                 self?.focusWebView()

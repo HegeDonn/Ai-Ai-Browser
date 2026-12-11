@@ -87,6 +87,10 @@ final class ChromeModel: ObservableObject {
     @Published var agentChatStatus: String?
     @Published var agentChatUnread = false
     @Published var agentCompanionLinked = false
+    /// Name of the agent currently acting in the browser (nil when idle).
+    @Published var drivingAgent: String?
+    /// Kill switch: while true, agents may chat but not touch any tab.
+    @Published var agentsPaused = false
 
     /// Actions wired up by BrowserWindowController so SwiftUI views can
     /// drive the browser without holding a reference to the controller.
@@ -122,6 +126,7 @@ final class ChromeModel: ObservableObject {
         var mcpHumanContinue: (Bool) -> Void = { _ in }
         var mcpHumanCancel: () -> Void = {}
         var toggleAgentChat: () -> Void = {}
+        var toggleAgentPause: () -> Void = {}
         var hideAgentChat: () -> Void = {}
         var sendAgentChat: (String) -> Void = { _ in }
         var clearAgentChat: () -> Void = {}

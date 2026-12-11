@@ -76,7 +76,11 @@ final class MCPServer {
                 "assistant": target.rawValue,
                 "text": text,
                 "timestamp": timestamp,
-                "tab": tab
+                "tab": tab,
+                "action_mode": AppSettings.shared.fastActions(for: target) ? "fast" : "same",
+                "action_guidance": AppSettings.shared.fastActions(for: target)
+                    ? "The user wants browser actions done with a light, fast model. Delegate the clicking, typing and page reading to a subagent or background task on your fastest model (in Claude Code: the Agent tool with model \"haiku\"). Keep your own model for the reasoning and the reply."
+                    : "The user wants your current model to do the browser actions too. Still prefer a subagent or background task so your main conversation stays free."
             ]
         }
     }
@@ -93,6 +97,12 @@ final class MCPServer {
     private var waitingCompanions: [WaitingCompanion] = []
     private var lastCompanionActivityAt: Date = .distantPast
     private var companionGraceWork: DispatchWorkItem?
+    private var drivingIdleWork: DispatchWorkItem?
+
+    /// Chat-only tools: allowed while paused and not shown as "driving".
+    private static let chatTools: Set<String> = [
+        "get_browser_chat", "wait_for_browser_chat", "reply_to_browser_chat", "set_browser_chat_status"
+    ]
 
     private init() {
         signal(SIGPIPE, SIG_IGN)
@@ -663,6 +673,41 @@ final class MCPServer {
         }
     }
 
+    // MARK: - Driving Indicator & Kill Switch
+
+    /// Show "<agent> is driving" while tool calls keep arriving; fade after 20 s idle.
+    private func noteDriving(_ name: String) {
+        guard let chrome = controller?.chrome else { return }
+        if chrome.drivingAgent != name { chrome.drivingAgent = name }
+        drivingIdleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.controller?.chrome.drivingAgent = nil
+        }
+        drivingIdleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+    }
+
+    /// Pausing denies any open question and ends every agent's session, so
+    /// resuming starts from zero permissions.
+    func toggleAgentPause() {
+        guard let chrome = controller?.chrome else { return }
+        chrome.agentsPaused.toggle()
+        if chrome.agentsPaused {
+            if let site = activeSitePrompt {
+                activeSitePrompt = nil
+                site.timeoutWork?.cancel()
+                site.callbacks.forEach { $0(.deny) }
+                chrome.mcpPrompt = nil
+            }
+            let rest = queuedSitePrompts
+            queuedSitePrompts.removeAll()
+            rest.forEach { $0.callback(.deny) }
+            agentSessions.removeAll()
+            drivingIdleWork?.cancel()
+            chrome.drivingAgent = nil
+        }
+    }
+
     // MARK: - Agent Sessions
 
     /// The calling agent's permission state. Idle sessions (15 min) expire, so
@@ -879,6 +924,14 @@ final class MCPServer {
         }
 
         let session = self.session(for: agent)
+
+        if !Self.chatTools.contains(name) {
+            if controller.chrome.agentsPaused {
+                reply(Self.toolError(id: id, message: "The user has paused agent control in Ai-Ai Browser. Do not retry. Tell the user in chat what you wanted to do; they can resume with the pill in the address bar."))
+                return
+            }
+            noteDriving(agent.name)
+        }
 
         switch name {
         case "list_tabs":

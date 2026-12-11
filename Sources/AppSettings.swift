@@ -109,6 +109,24 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// Ask each desktop assistant to run browser actions on a light, fast model
+    /// (a subagent) while its main model handles the conversation. A request,
+    /// not a guarantee: the browser cannot change a client's model itself.
+    @Published var fastActionsClaude: Bool {
+        didSet { save("fastActionsClaude", fastActionsClaude) }
+    }
+    @Published var fastActionsAntigravity: Bool {
+        didSet { save("fastActionsAntigravity", fastActionsAntigravity) }
+    }
+
+    func fastActions(for target: AgentChatTarget) -> Bool {
+        target == .claude ? fastActionsClaude : fastActionsAntigravity
+    }
+
+    func toggleFastActions(for target: AgentChatTarget) {
+        if target == .claude { fastActionsClaude.toggle() } else { fastActionsAntigravity.toggle() }
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
@@ -118,6 +136,8 @@ final class AppSettings: ObservableObject {
             "showTopBar": false,
             "ultrawideSplit": true,
             "splitAspectRatio": 2.4,
+            "fastActionsClaude": true,
+            "fastActionsAntigravity": true,
         ])
         isolateTabs = defaults.bool(forKey: "isolateTabs")
         blockPopups = defaults.bool(forKey: "blockPopups")
@@ -127,6 +147,8 @@ final class AppSettings: ObservableObject {
         splitAspectRatio = defaults.double(forKey: "splitAspectRatio")
         searchEngine = SearchEngine(rawValue: defaults.string(forKey: "searchEngine") ?? "") ?? .qwant
         playerChoice = AiAiPlayer.Choice(rawValue: defaults.string(forKey: "playerChoice") ?? "") ?? .ask
+        fastActionsClaude = defaults.bool(forKey: "fastActionsClaude")
+        fastActionsAntigravity = defaults.bool(forKey: "fastActionsAntigravity")
         mcpAccessMode = MCPAccessMode(rawValue: defaults.string(forKey: "mcpAccessMode") ?? "") ?? .askRemembered
     }
 
