@@ -268,7 +268,7 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
                 self.chrome.tabsPanelVisible = false
                 return nil
             }
-            if case .sitePermission = self.chrome.mcpPrompt?.kind {
+            if self.chrome.mcpPrompt?.kind.isDecision == true {
                 MCPServer.shared.userChoseDeny()
                 return nil
             }

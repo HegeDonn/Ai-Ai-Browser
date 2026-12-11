@@ -1686,71 +1686,112 @@ struct MCPBannerView: View {
     @ViewBuilder
     private func card(for prompt: MCPPrompt) -> some View {
         switch prompt.kind {
-        case .sitePermission(let host):
-            VStack(alignment: .leading, spacing: 10) {
+        case .sitePermission(let host, let agent, let from):
+            VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 8) {
-                    if let mascot = mascotNSImage {
-                        Image(nsImage: mascot).resizable().scaledToFit()
-                            .frame(width: 24, height: 24)
-                    }
-                    HStack(spacing: 5) {
-                        Text("MCP agent wants access to")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(.white.opacity(0.92))
-                        Text(host)
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundColor(Palette.tint)
-                    }
+                    mascotIcon
+                    Text("\(agent) wants to use a signed-in site")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white)
                     Spacer(minLength: 0)
-                    Text("signed in")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.black.opacity(0.8))
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Capsule().fill(Palette.paused))
+                }
+                HStack(spacing: 6) {
+                    if let from {
+                        SiteTile(host: from, style: .destination)
+                        FlowArrow(label: agent)
+                    } else {
+                        SiteTile(agent: agent)
+                        FlowArrow()
+                    }
+                    SiteTile(host: host, style: .signedIn)
+                    Spacer(minLength: 0)
+                }
+                if from != nil {
+                    Text("Did you ask for this? A page can try to send the agent elsewhere.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.white.opacity(0.7))
                 }
                 HStack(spacing: 8) {
                     primaryButton("Allow session") {
                         chrome.actions.mcpAllowSession()
                     }
-                    secondaryButton("Always on \(host)") {
+                    secondaryButton("Always on \(friendlySiteName(host))") {
                         chrome.actions.mcpAllowAlways()
                     }
                     Spacer(minLength: 0)
-                    Button("Deny") { chrome.actions.mcpDeny() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.white.opacity(0.6))
+                    denyButton
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
-            .frame(width: 540)
-            .aiaiGlass(RoundedRectangle(cornerRadius: 18), tint: 0.65)
-            .overlay(
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(Palette.accent.opacity(0.55), lineWidth: 1)
-            )
+            .bannerCard(width: 560)
 
-        case .waitForHuman(let message, let alreadyRemembered):
-            VStack(alignment: .leading, spacing: 10) {
+        case .leavePrivate(let from, let to, let agent):
+            VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 8) {
-                    if let mascot = mascotNSImage {
-                        Image(nsImage: mascot).resizable().scaledToFit()
-                            .frame(width: 24, height: 24)
-                    }
-                    Text("Waiting for you")
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 16))
+                        .foregroundColor(Palette.paused)
+                    Text("Private content could move to another site")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundColor(.white)
-                    Text("agent blindfolded while you sign in")
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(from.prefix(3), id: \.self) { site in
+                            SiteTile(host: site, style: .signedIn)
+                        }
+                    }
+                    FlowArrow(label: agent, color: Palette.paused)
+                    SiteTile(host: to, style: .destination)
+                    Spacer(minLength: 0)
+                }
+                Text("\(agent) read \(from.map(friendlySiteName).joined(separator: ", ")) and now wants to act on \(friendlySiteName(to)).")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.white.opacity(0.7))
+                HStack(spacing: 8) {
+                    primaryButton("Block") {
+                        chrome.actions.mcpDeny()
+                    }
+                    secondaryButton("Allow") {
+                        chrome.actions.mcpAllowSession()
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .bannerCard(width: 560)
+
+        case .waitForHuman(let message, let alreadyRemembered, let host, let agent):
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    mascotIcon
+                    Text("\(agent) needs you to sign in")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white)
+                    Spacer(minLength: 0)
+                    Text("agent blindfolded")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(Palette.tint)
                         .padding(.horizontal, 8).padding(.vertical, 2)
                         .background(Capsule().fill(Palette.accent.opacity(0.22)))
+                }
+                HStack(spacing: 6) {
+                    SiteTile(agent: agent)
+                    FlowArrow()
+                    if host.isEmpty {
+                        SiteTile(host: "this page", style: .destination)
+                    } else {
+                        SiteTile(host: host, style: alreadyRemembered ? .signedIn : .destination)
+                    }
                     Spacer(minLength: 0)
                 }
-                Text(message)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(.white.opacity(0.9))
+                if !alreadyRemembered {
+                    Text("Check the address in the box. Only sign in if it is the real site.")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(Palette.paused)
+                }
+                Text("Agent's note: \u{201C}\(message)\u{201D}")
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.75))
                     .fixedSize(horizontal: false, vertical: true)
                     .lineLimit(4)
                 HStack(spacing: 12) {
@@ -1779,15 +1820,23 @@ struct MCPBannerView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
-            .frame(width: 560)
-            .aiaiGlass(RoundedRectangle(cornerRadius: 18), tint: 0.65)
-            .overlay(
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(Palette.accent.opacity(0.55), lineWidth: 1)
-            )
+            .bannerCard(width: 560)
         }
+    }
+
+    @ViewBuilder
+    private var mascotIcon: some View {
+        if let mascot = mascotNSImage {
+            Image(nsImage: mascot).resizable().scaledToFit()
+                .frame(width: 24, height: 24)
+        }
+    }
+
+    private var denyButton: some View {
+        Button("Deny") { chrome.actions.mcpDeny() }
+            .buttonStyle(.plain)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(.white.opacity(0.6))
     }
 
     private func primaryButton(_ label: String, action: @escaping () -> Void) -> some View {
@@ -2334,4 +2383,19 @@ struct HelpView: View {
         ("F1", "Toggle this help"),
         ("⌘ Q", "Quit"),
     ]
+}
+
+private extension View {
+    /// Shared glass frame for the MCP permission / sign-in banners.
+    func bannerCard(width: CGFloat) -> some View {
+        self
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(width: width)
+            .aiaiGlass(RoundedRectangle(cornerRadius: 18), tint: 0.65)
+            .overlay(
+                RoundedRectangle(cornerRadius: 18)
+                    .stroke(Palette.accent.opacity(0.55), lineWidth: 1)
+            )
+    }
 }

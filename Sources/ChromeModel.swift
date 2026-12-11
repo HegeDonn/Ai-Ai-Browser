@@ -167,8 +167,18 @@ struct HelpMessage: Identifiable {
 /// or hands control to the human user for a login / 2FA step.
 struct MCPPrompt: Identifiable, Equatable {
     enum Kind: Equatable {
-        case sitePermission(host: String)
-        case waitForHuman(message: String, alreadyRemembered: Bool)
+        /// Agent wants a signed-in site. `from` is the site it last acted on, if different.
+        case sitePermission(host: String, agent: String, from: String?)
+        /// Agent has read signed-in `from` sites and now wants to act on `to`.
+        case leavePrivate(from: [String], to: String, agent: String)
+        /// Agent handed a tab to the user to sign in; `host` is the live address.
+        case waitForHuman(message: String, alreadyRemembered: Bool, host: String, agent: String)
+
+        /// Banners that wait for an Allow / Deny answer (Esc denies).
+        var isDecision: Bool {
+            if case .waitForHuman = self { return false }
+            return true
+        }
     }
     let id = UUID()
     var kind: Kind
