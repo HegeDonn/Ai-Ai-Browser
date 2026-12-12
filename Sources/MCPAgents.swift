@@ -133,7 +133,11 @@ enum MCPPeer {
 
     /// ".../Antigravity.app/Contents/..." → "Antigravity"; otherwise the binary name.
     static func displayName(_ path: String) -> String {
-        if (path as NSString).lastPathComponent == "claude" { return "Claude Code" }
+        // Claude Code's binary is "claude", or a versioned file such as
+        // ~/.local/share/claude/versions/2.1.345.
+        if (path as NSString).lastPathComponent == "claude" || path.contains("/claude/versions/") {
+            return "Claude Code"
+        }
         if let app = path.split(separator: "/").first(where: { $0.hasSuffix(".app") }) {
             return String(app.dropLast(4))
         }

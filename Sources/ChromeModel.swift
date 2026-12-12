@@ -104,6 +104,7 @@ final class ChromeModel: ObservableObject {
         var goForward: () -> Void = {}
         var reload: () -> Void = {}
         var newTab: () -> Void = {}
+        var openInNewTab: (String) -> Void = { _ in }
         var closeTab: (Int) -> Void = { _ in }
         var selectTab: (Int) -> Void = { _ in }
         var enterAI: () -> Void = {}

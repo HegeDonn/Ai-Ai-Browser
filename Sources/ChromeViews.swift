@@ -1954,7 +1954,7 @@ struct AgentChatPanelView: View {
             inputRow
         }
         .padding(16)
-        .frame(width: 540, height: 420)
+        .frame(width: 620, height: 500)
         .aiaiGlass(RoundedRectangle(cornerRadius: 20), tint: 0.65)
         .overlay(
             RoundedRectangle(cornerRadius: 20)
@@ -2082,8 +2082,9 @@ struct AgentChatPanelView: View {
                     if message.isUser {
                         Text(message.text)
                     } else {
-                        MarkdownText(raw: message.text)
-                            .textSelection(.enabled)
+                        RichMessageView(markdown: message.text) { url in
+                            chrome.actions.openInNewTab(url.absoluteString)
+                        }
                     }
                 }
                 .font(.system(size: 12.5))
@@ -2102,8 +2103,8 @@ struct AgentChatPanelView: View {
                         .lineLimit(1)
                 }
             }
-            .frame(maxWidth: 420, alignment: message.isUser ? .trailing : .leading)
-            if !message.isUser { Spacer(minLength: 48) }
+            .frame(maxWidth: message.isUser ? 420 : .infinity, alignment: message.isUser ? .trailing : .leading)
+            if !message.isUser { Spacer(minLength: 12) }
         }
     }
 

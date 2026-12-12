@@ -1462,8 +1462,11 @@ final class MCPServer {
             DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(timeoutSec), execute: exactTimeout)
 
         case "reply_to_browser_chat":
-            guard let text = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !text.isEmpty else {
+            let images = ((args["image_paths"] as? [String]) ?? [])
+                .map { "![](\($0.trimmingCharacters(in: .whitespacesAndNewlines)))" }
+            let body = ((args["message"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let combined = ([body] + images).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            guard !combined.isEmpty, case let text = combined else {
                 reply(Self.toolError(id: id, message: "Missing 'message' parameter."))
                 return
             }

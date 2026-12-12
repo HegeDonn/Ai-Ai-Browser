@@ -632,6 +632,10 @@ final class BrowserWindowController: NSObject, NSWindowDelegate {
             goForward: { [weak self] in self?.tabManager.currentTab?.webView.goForward() },
             reload: { [weak self] in self?.tabManager.currentTab?.webView.reload() },
             newTab: { [weak self] in self?.newTabAndFocus() },
+            openInNewTab: { [weak self] raw in
+                guard let self, let url = self.resolveURL(raw) else { return }
+                self.tabManager.newTab(url: url, select: true)
+            },
             closeTab: { [weak self] index in self?.tabManager.close(index: index) },
             selectTab: { [weak self] index in self?.tabManager.currentIndex = index },
             enterAI: { [weak self] in self?.enterAIMode() },

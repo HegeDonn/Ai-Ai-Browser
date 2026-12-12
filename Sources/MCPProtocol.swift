@@ -379,9 +379,14 @@ enum MCPCatalog {
         ),
         tool(
             name: "reply_to_browser_chat",
-            description: "Send a Markdown reply into Ai-Ai Browser's floating /antigravity or /claude chat window. If the user hid the chat window, the address-bar pill lights up with the unread reply.",
+            description: "Send a rich Markdown reply into Ai-Ai Browser's floating /antigravity or /claude chat window. Supports headings, lists, **bold**, `code`, links, tables (| a | b | with a |---|---| separator), and pictures: inline SVG in a ```svg fenced block (use it for charts, graphs and diagrams; size it with a viewBox and width up to 560), and images as data: URIs or absolute local file paths (e.g. a screenshot saved with screenshot's save_path), or via image_paths. Remote image URLs are never loaded, and scripts never run. If the user hid the chat window, the address-bar pill lights up with the unread reply.",
             properties: [
                 "message": prop("string", "Markdown reply text to show in Ai-Ai Browser's chat window."),
+                "image_paths": [
+                    "type": "array",
+                    "items": ["type": "string"],
+                    "description": "Optional absolute paths of local images (png, jpg, gif, webp, svg) to show below the text."
+                ],
                 "assistant": prop("string", "Assistant identifier ('antigravity' or 'claude', optional)."),
                 "open_chat": prop("boolean", "Force the chat drawer open even if tucked into the pill (default: false).")
             ],
